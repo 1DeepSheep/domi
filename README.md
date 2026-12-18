@@ -9,27 +9,28 @@
 <h1 align="center">domi</h1>
 
 <p align="center">
-  <strong>懂研究、会判断、能执行的 AI 投资分析师</strong><br>
-  domi 将资料整理、研究分析、结构化入库、持续跟踪和后续行动串联成一套完整的投资工作流，并将资料沉淀在你的 Mac 上。
+  <strong>第一次用 domi，推荐先用 Codex 插件</strong><br>
+  如果你已经能在电脑上用 Codex 聊天，装好 domi 插件就能在对话里完成大部分日常投研工作。
 </p>
 
 <p align="center">
-  <a href="https://github.com/1DeepSheep/domi/releases/latest"><strong>下载最新版</strong></a>
+  <a href="https://github.com/1DeepSheep/domi-plugin#新手从这里开始"><strong>从 Codex 插件开始</strong></a>
   ·
-  <a href="https://github.com/1DeepSheep/domi-plugin">查看 domi 插件</a>
+  <a href="#安装">安装 Mac 工作台（可选）</a>
   ·
   <a href="https://github.com/1DeepSheep/domi/issues">反馈问题</a>
 </p>
 
-> 当前公开版支持 Apple Silicon（arm64）和 Intel（x64）Mac，要求 macOS 12 Monterey 或更高版本。安装包已经 Developer ID 签名、Apple 公证并附加公证票据。
+## 第一次使用 domi
 
-## 不只是生成一份内容，而是把工作完整做下去
+1. **打开[插件入门指南](https://github.com/1DeepSheep/domi-plugin#新手从这里开始)**，复制第一段话发给 Codex，让它检查并按需安装 domi。已启用插件就直接开始。
+2. **新建一个 Codex 对话**，拖入商业计划书（BP）或粘贴会议文字稿，像平时聊天一样说出需求。还没有材料时，可以用指南里的虚构项目试一遍。
 
-通用 AI 很擅长回答一个问题；投资工作更需要把分散的输入变成可继续推进的系统记录和行动。domi 把 Codex、投资 Skills、本地资料库和可选外部连接组织成一条可验证的执行链：
+> 用 domi 读这份 BP，告诉我公司做什么、收入来自哪里、下次见创始人最该问哪三个问题。先不入库。
 
-> **信息采集 → 研究与判断 → 结构化归档 → 持续跟踪 → 执行动作**
+**什么时候用 Mac 工作台？** 喜欢点按钮、看录音列表、编辑文档，或者第一次要建立本地资料库时，可以按下方[安装步骤](#安装)操作。已有资料库请沿用原工作区。配置好后，关掉工作台也能在 Codex 里查项目、看人脉、整理待办。
 
-例如，把一次项目交流录音交给 domi 后，它可以继续完成文字稿、结构化纪要、核心观点、项目初评和跟进事项，并把结果放回对应项目，而不是只返回一段无法继续管理的文本。所有外部写入仍以用户本轮的明确指令为前提。
+需要从微信发任务或接收重要提醒时，请另行[连接微信](https://github.com/1DeepSheep/domi-plugin/blob/main/scripts/wechat-bridge/README.md)。主动推送需单独授权。外部写入仍需你明确提出。
 
 ## domi 最有价值的地方
 
@@ -37,7 +38,7 @@
 
 在同一个任务里读取材料、调用工具、形成判断、写入资料库并给出下一步。任务保留上下文、附件、执行时间线和结果，不需要在人和多个工具之间反复复制粘贴。
 
-### 2. 为投资工作而设计，而不是通用聊天壳
+### 2. 内置投研工作流
 
 客户端自动安装匹配版本的 [domi 插件](https://github.com/1DeepSheep/domi-plugin)，提供项目研究、人物研究、投资快评、IC 报告、基本面与财务分析、行业扫描、会议纪要、项目入库和待办维护等投资工作流。
 
@@ -70,7 +71,7 @@ SQLite + Markdown 是唯一权威资料库，文档、图片和附件保存在�
 | 本地 Markdown 文档 | 在本地继续编辑、关联到项目；按明确指令发布为经过回读校验的飞书文档副本 |
 | 会面主题、时间、地点和参会人 | 通过可选 Outlook 连接向明确选择的参会人发送日程邀请 |
 
-这些能力由客户端、已安装的 domi 插件、Codex 及用户选择连接的服务共同完成；需要登录或外部账号的能力只有在用户完成相应连接后才可用。
+大部分工作也可以在 Codex 中直接使用 [domi 插件](https://github.com/1DeepSheep/domi-plugin#新手从这里开始)完成。涉及资料库、PLAUD、飞书或 Outlook 时，先配置相应连接。
 
 ## 典型使用方式
 
@@ -111,6 +112,10 @@ domi 只有一套权威资料库：SQLite 保存项目、人脉、行业动态�
 
 ## 安装
 
+以下步骤只适用于 Mac 工作台。使用 Codex 插件读材料、写纪要，可以跳过本节。
+
+> 工作台公开版支持 Apple Silicon（arm64）和 Intel（x64）Mac，要求 macOS 12 Monterey 或更高版本。安装包已经 Developer ID 签名、Apple 公证并附加公证票据。
+
 ### 1. 下载适合这台 Mac 的版本
 
 1. 打开 [domi Releases](https://github.com/1DeepSheep/domi/releases/latest)。
@@ -125,9 +130,9 @@ arm64 与 x64 继续分别提供，安装引导使用 Electron 内置能力，�
 
 首次启动时，domi 优先复用本机已有的 Codex Runtime、登录状态和已配置的服务提供方，无需重新填写连接信息。缺少可用 Runtime 时，会校验并解压安装包内置的 OpenAI 官方独立发行版，无需打开终端或临时从 GitHub 下载。没有可用身份时，点击“登录并继续”，在官方登录页面完成登录后，domi 会自动确认状态。
 
-点击“开始使用”后，domi 会先确认行业动态与待办所需的 `gpt-5.6-terra / medium`、纪要与研究所需的 `gpt-5.6-sol / max` 均可用，再通过正式任务使用的 App Server 通道，以纪要与研究配置运行一次不保存历史的临时任务，验证实际模型响应和 Shell 工具调用。本地文件写入与回读由程序检查；验证通过后才完成首次设置，缺少所需能力时会提示处理，不自动降低任务配置。
+点击“开始使用”后，工作台会检查任务所需的模型和工具，并通过一次不保存历史的临时任务验证模型响应和工具调用。程序还会检查本地文件写入与回读。验证通过后完成首次设置，缺少所需能力时会提示处理，不自动降低任务配置。
 
-需要更改连接方式、使用 Responses 中转站或指定 Codex 路径时，再展开“高级设置”。中转站需要支持 OpenAI Responses API 及上述模型和工具能力；密钥保存在 macOS 钥匙串。配置说明见 [Codex CLI 官方文档](https://developers.openai.com/codex/cli) 和 [Codex 配置参考](https://developers.openai.com/codex/config-reference)。
+需要更改连接方式、使用 Responses 中转站或指定 Codex 路径时，再展开“高级设置”。中转站需要支持 OpenAI Responses API 及任务所需的模型和工具；密钥保存在 macOS 钥匙串。配置说明见 [Codex CLI 官方文档](https://developers.openai.com/codex/cli) 和 [Codex 配置参考](https://developers.openai.com/codex/config-reference)。
 
 使用 VPN 或代理时，domi 会尝试将 macOS 为相关服务解析出的代理规则应用于 Codex；已有代理环境设置优先保留。复杂 PAC 分流或需要多个代理的规则可能无法自动对应，此时请在 VPN 中启用覆盖所有应用的连接方式，再重新检查。是否可连接仍取决于当前网络和代理规则，不保证某个 VPN 品牌或模式一定可用。
 
@@ -177,7 +182,7 @@ npm install
 npm run dev
 ```
 
-个人微信桥接也与客户端源码一起维护；从源码启用时运行：
+使用 Codex 插件的用户请按[插件微信指南](https://github.com/1DeepSheep/domi-plugin/blob/main/scripts/wechat-bridge/README.md)操作，避免重复安装。仅从工作台源码启用微信桥接时使用以下命令。
 
 ```bash
 npm run wechat:login
@@ -200,8 +205,8 @@ npm run check
 
 ## 相关仓库
 
-- [domi](https://github.com/1DeepSheep/domi)：Mac 客户端源码、问题反馈与签名公证后的 Releases
-- [domi-plugin](https://github.com/1DeepSheep/domi-plugin)：投资工作流、路由和 Skills
+- [domi-plugin](https://github.com/1DeepSheep/domi-plugin#新手从这里开始) 提供 Codex 插件、投研工作流、资料库看板、定时任务和可选微信组件。
+- [domi](https://github.com/1DeepSheep/domi) 提供 Mac 工作台源码、问题反馈与签名公证后的安装包。
 
 ## License
 

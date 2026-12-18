@@ -9,27 +9,28 @@
 <h1 align="center">domi</h1>
 
 <p align="center">
-  <strong>An AI investment analyst built for research, judgment, and execution</strong><br>
-  domi connects material organization, investment analysis, structured records, ongoing monitoring, and next actions in one workflow—with your knowledge base on your Mac.
+  <strong>New to domi? Start with the Codex plugin.</strong><br>
+  If you already chat in Codex on your computer, add domi to handle most everyday investment work in the same chat.
 </p>
 
 <p align="center">
-  <a href="https://github.com/1DeepSheep/domi/releases/latest"><strong>Download the latest release</strong></a>
+  <a href="https://github.com/1DeepSheep/domi-plugin/blob/main/README.en.md#start-here"><strong>Start with the Codex plugin</strong></a>
   ·
-  <a href="https://github.com/1DeepSheep/domi-plugin">Explore the domi plugin</a>
+  <a href="#installation">Install the Mac app (optional)</a>
   ·
   <a href="https://github.com/1DeepSheep/domi/issues">Report an issue</a>
 </p>
 
-> The current public release supports both Apple Silicon (arm64) and Intel (x64) Macs and requires macOS 12 Monterey or later. Every installer is Developer ID signed, Apple-notarized, and stapled.
+## Your first task with domi
 
-## Not just an answer—the rest of the workflow
+1. **Open the [plugin quick start](https://github.com/1DeepSheep/domi-plugin/blob/main/README.en.md#start-here)** and send the first message to Codex. It asks Codex to check for domi and install it if needed. Skip this step if the plugin is enabled.
+2. **Start a new Codex chat** and attach a pitch deck or paste a meeting transcript. You can also try the fictional pitch in the guide.
 
-General-purpose AI is good at answering a question. Investment work needs scattered inputs to become durable records, decisions, and next actions. domi combines Codex, investment-specific Skills, a local knowledge base, and optional external connections into one verifiable execution chain:
+> Use domi to read this pitch deck. What does the company do, how does it make money, and what are the three most important questions to ask the founder? Don't save it to my library yet.
 
-> **Capture → Research and judgment → Structured records → Continuous monitoring → Action**
+**When would I use the Mac app?** Follow the [installation steps](#installation) if you prefer dedicated buttons, a recording list, a document editor, or guided setup for your first local library. Reuse your existing workspace if you have one. Once configured, you can close the app and use Codex to look up companies and contacts or organize follow-ups.
 
-Give domi a recording of a company meeting, for example, and it can continue from the transcript to structured notes, key takeaways, an initial investment view, follow-ups, and filing the result under the right company—instead of returning text that has nowhere to go. External writes still require an explicit instruction from the user in the current request.
+To send tasks or receive important alerts via WeChat, [set up the optional WeChat component](https://github.com/1DeepSheep/domi-plugin/blob/main/scripts/wechat-bridge/README.md). Proactive alerts require separate authorization. Writes to external services still require your explicit instruction.
 
 ## What makes domi valuable
 
@@ -37,7 +38,7 @@ Give domi a recording of a company meeting, for example, and it can continue fro
 
 Within one task, domi can read materials, use tools, form a view, update the local knowledge base, and propose the next step. Context, attachments, execution history, and results stay with the task, reducing handoffs and copy-paste between tools.
 
-### 2. It is built for investment work, not as a generic chat wrapper
+### 2. Built-in investment workflows
 
 The desktop app automatically installs a compatible version of the [domi plugin](https://github.com/1DeepSheep/domi-plugin), which provides workflows for company and people research, investment reviews, IC memos, fundamental and financial analysis, sector scans, meeting notes, project filing, and follow-up management.
 
@@ -70,7 +71,7 @@ The market radar can maintain news sites, RSS feeds, priority WeChat official ac
 | A local Markdown document | Continue editing locally, associate it with a company, or publish a read-back-verified Feishu copy when explicitly requested |
 | A meeting topic, time, place, and attendees | Send a calendar invitation to explicitly selected attendees through the optional Outlook connection |
 
-These capabilities are delivered jointly by the desktop app, its installed domi plugin, Codex, and services the user chooses to connect. Features that require an account or external login are available only after that connection is configured.
+You can do most of this work in Codex with the [domi plugin](https://github.com/1DeepSheep/domi-plugin/blob/main/README.en.md#start-here). Connect your library, PLAUD, Feishu, or Outlook before using tasks that depend on them.
 
 ## Example requests
 
@@ -111,6 +112,10 @@ For users upgrading from an older Feishu-primary setup, the existing Base, Wiki,
 
 ## Installation
 
+These steps apply only to the Mac app. You can skip this section to read materials or draft meeting notes with the Codex plugin.
+
+> The Mac app supports both Apple Silicon (arm64) and Intel (x64) Macs and requires macOS 12 Monterey or later. Every installer is Developer ID signed, Apple-notarized, and stapled.
+
 ### 1. Download the right build for this Mac
 
 1. Open [domi Releases](https://github.com/1DeepSheep/domi/releases/latest).
@@ -125,9 +130,9 @@ arm64 and x64 builds remain separate. The guide uses Electron's built-in install
 
 On first launch, domi first reuses an existing Codex Runtime, sign-in, and configured provider on this Mac. There is no need to enter that connection again. If a usable Runtime is missing, domi verifies and extracts the bundled official OpenAI standalone distribution, without requiring Terminal or a fresh GitHub download. If no usable identity is available, choose “登录并继续” (Sign in and continue); domi checks the status automatically after you complete the official sign-in flow.
 
-When you choose “开始使用” (Start using domi), setup first checks availability of `gpt-5.6-terra / medium` for market radar and follow-ups, and `gpt-5.6-sol / max` for meeting notes and research. It then runs one temporary task with no saved history through the same App Server channel used for real tasks, using the notes and research configuration to verify the actual model response and a Shell tool call. A program separately checks local file writing and reading. Setup completes only after verification; missing capabilities produce a useful error rather than an automatic reduction in task settings.
+When you choose “开始使用” (Start using domi), the app checks the required models and tools. A temporary task with no saved history verifies the model response and a tool call. The app also tests local file writing and reading. Setup completes once these checks pass. If a capability is missing, the app explains what needs attention and leaves the task settings unchanged.
 
-Open Advanced settings when you need to change the connection method, configure a Responses gateway, or specify a Codex path. A gateway must support the OpenAI Responses API and the models and tools above; its key is stored in macOS Keychain. See the [official Codex CLI documentation](https://developers.openai.com/codex/cli) and [Codex configuration reference](https://developers.openai.com/codex/config-reference).
+Open Advanced settings when you need to change the connection method, configure a Responses gateway, or specify a Codex path. A gateway must support the OpenAI Responses API and the models and tools required by your tasks; its key is stored in macOS Keychain. See the [official Codex CLI documentation](https://developers.openai.com/codex/cli) and [Codex configuration reference](https://developers.openai.com/codex/config-reference).
 
 For VPNs and proxies, domi attempts to apply the proxy routes macOS resolves for the relevant services to Codex, preserving explicit proxy environment settings first. Complex PAC routing or rules requiring multiple proxies may not translate automatically. In that case, enable your VPN's mode that covers all applications, then check the connection again. Connectivity still depends on the network and routing configuration; support is not guaranteed for a particular VPN brand or mode.
 
@@ -175,7 +180,7 @@ npm install
 npm run dev
 ```
 
-The personal Weixin bridge is maintained in the same repository. To enable it from source:
+Codex plugin users should follow the [plugin WeChat guide](https://github.com/1DeepSheep/domi-plugin/blob/main/scripts/wechat-bridge/README.md) and avoid installing a second copy. Use the following commands only to run the bridge from the desktop source.
 
 ```bash
 npm run wechat:login
@@ -198,8 +203,8 @@ See [docs/RELEASE.md](docs/RELEASE.md) for the build, signing, notarization, and
 
 ## Related repositories
 
-- [domi](https://github.com/1DeepSheep/domi): Mac desktop source, issue tracking, and signed/notarized macOS releases
-- [domi-plugin](https://github.com/1DeepSheep/domi-plugin): investment workflows, routing, and Skills
+- [domi-plugin](https://github.com/1DeepSheep/domi-plugin/blob/main/README.en.md#start-here) provides the Codex plugin, investment workflows, library dashboards, scheduled tasks, and optional WeChat component.
+- [domi](https://github.com/1DeepSheep/domi) hosts the Mac app source, issue tracker, and signed and notarized installers.
 
 ## License
 
