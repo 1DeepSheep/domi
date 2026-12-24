@@ -2802,15 +2802,14 @@ function App() {
   useEffect(() => {
     if (skillsExpanded) selectedSkillButtonRef.current?.scrollIntoView({ block: "nearest" });
   }, [skillsExpanded, selectedWorkflowId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!documentLibrarySidebarExpanded) return;
-    const frame = window.requestAnimationFrame(() => {
-      const tree = documentLibraryTreeRef.current;
-      const library = tree?.closest(".sidebar-document-library");
-      if (document.activeElement?.matches("input, textarea") && library?.contains(document.activeElement)) return;
-      tree?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    });
-    return () => window.cancelAnimationFrame(frame);
+    // Reveal rows before the first paint, even when the navigation pane is
+    // shorter than its contents. Never move a focused search or editor.
+    const tree = documentLibraryTreeRef.current;
+    const library = tree?.closest(".sidebar-document-library");
+    if (document.activeElement?.matches("input, textarea") && library?.contains(document.activeElement)) return;
+    tree?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   }, [documentLibrarySidebarExpanded]);
   const allWorkflows = useMemo(
     () => [...workflows, ...userSkillWorkflows],
