@@ -4,10 +4,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 
+const { acquireProcessLock } = require("./process-lock.cjs");
 const DAILY_HOUR = 9;
-const DAILY_ATTEMPTS = 3;
+const DAILY_ATTEMPTS = 10;
 const LEASE_MS = 12 * 60 * 1000;
-const RETRY_DELAYS_MS = [5 * 60 * 1000, 30 * 60 * 1000];
+const RETRY_DELAYS_MS = [5 * 60 * 1000, 30 * 60 * 1000, 2 * 60 * 60 * 1000];
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const KEY_PATTERN = /^[a-f0-9]{64}$/;
 
@@ -168,7 +169,17 @@ class TodoDailyScheduler {
     };
   }
 
-  status({ repositoryIdentity }) {
+  locked(fn) {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+    const release = acquireProcessLock(this.filePath + ".lock");
+    try { return fn(); } finally { release(); }
+  }
+
+  status(options) { return this.locked(() => this.readStatus(options)); }
+  claim(options) { return this.locked(() => this.claimLease(options)); }
+  finish(options) { return this.locked(() => this.finishLease(options)); }
+
+  readStatus({ repositoryIdentity }) {
     const key = repositoryKey(repositoryIdentity);
     const now = this.clock();
     const state = this.read();
@@ -176,7 +187,7 @@ class TodoDailyScheduler {
     return this.snapshot(state, key, now);
   }
 
-  claim({ repositoryIdentity, trigger = "daily" }) {
+  claimLease({ repositoryIdentity, trigger = "daily" }) {
     if (!["daily", "manual"].includes(trigger)) throw new Error("无效的待办更新触发方式。");
     const key = repositoryKey(repositoryIdentity);
     const now = this.clock();
@@ -204,7 +215,7 @@ class TodoDailyScheduler {
     return { ...this.snapshot(state, key, now), claimed: true, token, reason: null };
   }
 
-  finish({ repositoryIdentity, token, success }) {
+  finishLease({ repositoryIdentity, token, success }) {
     if (typeof success !== "boolean") throw new Error("待办更新结果必须经过验证。");
     const key = repositoryKey(repositoryIdentity);
     const now = this.clock();

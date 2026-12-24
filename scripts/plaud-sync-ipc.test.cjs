@@ -18,6 +18,7 @@ function fixture(integration) {
   vm.runInNewContext(source.slice(start, end), {
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     serviceCoordinator: coordinator,
+    plaudBackgroundRead: operation => operation(),
     getDomiIntegration: () => integration,
     getDomiPluginActivationGate: () => ({ withStableClient: operation => operation() }),
     Error

@@ -164,6 +164,7 @@ declare global {
       listPlaud: (request?: DomiPlaudListRequest) => Promise<DomiPlaudSnapshot>;
       syncPlaud: (request?: { expectedRecoveryScope?: string }) => Promise<DomiPlaudSyncResult>;
       resumePlaudTranscripts: () => Promise<DomiPlaudSyncResult>;
+      onPlaudWake?: (callback: () => void) => () => void;
       onPlaudReaderAvailability?: (callback: (status: DomiPlaudReaderAvailability) => void) => () => void;
       plaudWorkflowCompletion: (request: { fileId: string }) => Promise<DomiPlaudWorkflowCompletion>;
       preparePlaudContext: (request: { fileId: string; accountScope?: string; expectedTranscriptSha256?: string }) => Promise<DomiPlaudContextResult>;
@@ -1275,6 +1276,7 @@ export type DomiTaskBoardSnapshot = {
   tasks: DomiTask[];
   documentSha256?: string;
   ledgerSha256?: string;
+  exportState?: "pending" | "synced" | "conflict";
   syncReceipt?: import("./todo-sync-policy").TodoRunReceipt;
   error?: string;
 };
@@ -1421,6 +1423,7 @@ export type DomiPlaudConnectionResult = {
 };
 
 export type DomiPlaudListRequest = {
+  automatic?: boolean;
   cacheOnly?: boolean;
   fresh?: boolean;
   offset?: number;
@@ -1444,6 +1447,7 @@ export type DomiPlaudWorkflowCompletion = {
 };
 
 export type DomiPlaudSnapshot = {
+  recoveryScope?: string;
   ok: boolean;
   apiStatus?: number;
   cached?: boolean;

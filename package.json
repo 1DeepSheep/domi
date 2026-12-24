@@ -1,7 +1,7 @@
 {
   "name": "domi",
   "productName": "domi",
-  "version": "7.0.43",
+  "version": "7.0.44",
   "author": "domi",
   "license": "Apache-2.0",
   "private": true,
@@ -101,7 +101,7 @@
     "react-dom": "^19.1.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "semver": "6.3.1",
+    "semver": "6.3.2",
     "smol-toml": "1.9.0"
   },
   "devDependencies": {
@@ -231,5 +231,10 @@
         "releaseType": "release"
       }
     ]
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
   }
 }

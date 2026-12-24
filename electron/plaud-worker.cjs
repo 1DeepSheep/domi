@@ -20,6 +20,7 @@ function safeError(error) {
   const message = (error instanceof Error ? error.message : String(error))
     .split(homeDirectory)
     .join("~");
+  if (error?.code === "PLAUD_EDIT_UNCONFIRMED") return message.slice(0, 1000);
   if (error?.code === "PLAUD_BROWSER_UNAVAILABLE" || isPageCompactionFailure(error)) {
     return "PLAUD 后台浏览器本轮未能准备好读取页面。domi 已保留现有录音，请稍后重试；无需重新登录。";
   }
@@ -252,6 +253,82 @@ async function downloadWithClient(client, fileId, outputDir, options = {}) {
   };
 }
 
+function checkedPlaudResponse(response, action) {
+  const raw = response?.body?.status;
+  const status = typeof raw === "number" || (typeof raw === "string" && /^-?\d+$/.test(raw)) ? Number(raw) : NaN;
+  if (response?.status >= 200 && response.status < 300 && status === 0) return response.body.data;
+  const reason = ({ [-1800306]: "已有同名文件", [-1800311]: "在当前工作区找不到这条录音",
+    [-1800313]: "录音已发生变化，请刷新后重试", [-1800907]: "当前工作区与接口版本不匹配" })[status];
+  const detail = Number.isSafeInteger(status) ? `PLAUD 业务码 ${status}` : "未收到有效确认";
+  throw Object.assign(new Error(`${action}：${reason || detail}（HTTP ${response?.status ?? "未知"}${reason ? `，${detail}` : ""}）。`),
+    { code: "PLAUD_OPERATION_FAILED", httpStatus: response?.status, ...(Number.isSafeInteger(status) ? { apiStatus: status } : {}) });
+}
+
+// A lost acknowledgement can follow a committed edit. Only the readback is
+// repeated, never the mutation. An explicit vendor rejection is final.
+async function submitPlaudEdit(client, route, request, action) {
+  let response;
+  try {
+    response = await client.api(route, request);
+  } catch (error) {
+    if (isPageCompactionFailure(error) || error?.code === "PLAUD_BROWSER_UNAVAILABLE" || !isRetryableReadError(error)) throw error;
+    return;
+  }
+  if (response?.status >= 500) return;
+  const receipt = checkedPlaudResponse(response, action);
+  if (receipt?.failed?.length) {
+    checkedPlaudResponse({ status: response.status, body: { status: receipt.failed[0]?.error_code || "invalid" } }, action);
+  }
+}
+
+async function confirmPlaudEdit(check, message) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await wait(350);
+    try {
+      if (await check()) return;
+    } catch (error) {
+      if (!isRetryableReadError(error)) {
+        throw Object.assign(new Error(`${message} ${safeError(error).replace(/domi 未修改任何录音[，。]?/g, "")}`),
+          { ...plaudErrorDetails(error), code: "PLAUD_EDIT_UNCONFIRMED" });
+      }
+    }
+  }
+  throw Object.assign(new Error(message), { code: "PLAUD_EDIT_UNCONFIRMED" });
+}
+
+async function workspaceRecordingNode(client, id) {
+  const data = checkedPlaudResponse(await client.api(`/file-app/v4/files/detail/${encodeURIComponent(id)}`), "读取录音详情失败");
+  const node = data?.node;
+  if (data?.meta?.file_id !== id || typeof node?.node_id !== "string" || !node.node_id
+    || !Number.isSafeInteger(node.version_ms) || node.version_ms < 0 || typeof node.name !== "string") {
+    throw new Error("PLAUD 未能确认录音的文件标识和版本。");
+  }
+  return node;
+}
+
+async function recordingInTrash(client, id, nodeId) {
+  const seen = new Set();
+  let cursor = "";
+  for (let page = 0; page < 100; page++) {
+    if (!nodeId) {
+      const files = await client.listFiles({ isTrash: 1, limit: 100, skip: page * 100 });
+      if (files.some(file => String(file.id || file.file_id) === id)) return true;
+      if (files.length < 100) return false;
+    } else {
+      const query = new URLSearchParams({ scope: "trash", page_size: "100" });
+      if (cursor) query.set("cursor", cursor);
+      const data = checkedPlaudResponse(await client.api(`/file-app/v4/folders/content?${query}`), "读取回收站失败");
+      if (!Array.isArray(data?.items)) throw new Error("PLAUD 未返回可核验的回收站列表。");
+      if (data.items.some(file => file?.node_id === nodeId && file.file_id === id)) return true;
+      cursor = data.next_cursor;
+      if (!cursor) return false;
+      if (typeof cursor !== "string" || seen.has(cursor)) break;
+      seen.add(cursor);
+    }
+  }
+  throw new Error("本轮未能在回收站中核实这条录音。");
+}
+
 async function renameWithClient(client, fileId, requestedTitle) {
   const id = String(fileId || "").trim();
   const title = String(requestedTitle || "").trim();
@@ -259,20 +336,23 @@ async function renameWithClient(client, fileId, requestedTitle) {
   if (!title) throw new Error("录音标题不能为空。 ");
   if (title.length > 255) throw new Error("录音标题不能超过 255 个字符。 ");
 
-  const response = await client.api(`/file/${id}`, {
-    method: "PATCH",
-    data: {
-      filename: title,
-      extra_data: { actionData: { hasTitleEdit: true } }
-    }
-  });
-  if (response.status < 200 || response.status >= 300 || response.body?.status !== 0) {
-    throw new Error(`PLAUD 修改标题失败（HTTP ${response.status}）。`);
+  const workspace = client.recordingListPath === "/file-app/v4/recordings/all";
+  const node = workspace ? await workspaceRecordingNode(client, id) : null;
+  if (node?.name !== title) {
+    const route = node ? `/file-app/v4/nodes/rename/${encodeURIComponent(node.node_id)}` : `/file/${id}`;
+    const data = node ? { name: title, origin_version: node.version_ms }
+      : { filename: title, extra_data: { actionData: { hasTitleEdit: true } } };
+    await submitPlaudEdit(client, route, { method: "PATCH", data }, "修改标题失败");
+    await confirmPlaudEdit(async () => {
+      if (node) {
+        const current = await workspaceRecordingNode(client, id);
+        return current.node_id === node.node_id && current.name === title;
+      }
+      const detail = await client.getFileDetail(id);
+      return String(detail?.file_name || detail?.filename || "").trim() === title;
+    }, "修改请求已发出，尚未核实云端录音的新标题。");
   }
-  const detail = await client.getFileDetail(id);
-  const remoteTitle = String(detail?.file_name || detail?.filename || "").trim();
-  if (remoteTitle !== title) throw new Error("PLAUD 未确认新的录音标题。 ");
-  return { ok: true, fileId: id, fileName: remoteTitle };
+  return { ok: true, fileId: id, fileName: title };
 }
 
 async function rename(pluginRoot, fileId, requestedTitle) {
@@ -283,22 +363,16 @@ async function moveToTrashWithClient(client, fileId) {
   const id = String(fileId || "").trim();
   if (!/^[A-Za-z0-9_-]{12,80}$/.test(id)) throw new Error("无效的 PLAUD 文件标识。 ");
 
-  const response = await client.api("/file/trash/", {
-    method: "POST",
-    data: [id]
-  });
-  if (response.status < 200 || response.status >= 300 || response.body?.status !== 0) {
-    throw new Error(`PLAUD 删除录音失败（HTTP ${response.status}）。`);
+  const node = client.recordingListPath === "/file-app/v4/recordings/all" ? await workspaceRecordingNode(client, id) : null;
+  if (node) {
+    await submitPlaudEdit(client, "/file-app/v4/nodes/trash", { method: "DELETE", data: {
+      items: [{ node_id: node.node_id, origin_version: node.version_ms }] } }, "移入回收站失败");
+  } else {
+    await submitPlaudEdit(client, "/file/trash/", { method: "POST", data: [id] }, "移入回收站失败");
   }
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const activeFiles = await client.listFiles({ limit: 100 });
-    if (!activeFiles.some((file) => String(file?.id || file?.file_id || "") === id)) {
-      return { ok: true, fileId: id, trashed: true };
-    }
-    await new Promise((resolve) => setTimeout(resolve, 350));
-  }
-  throw new Error("PLAUD 尚未确认录音已移入回收站。 ");
+  await confirmPlaudEdit(() => recordingInTrash(client, id, node?.node_id),
+    "请求已发出，尚未在 PLAUD 回收站中核实这条录音。");
+  return { ok: true, fileId: id, trashed: true };
 }
 
 async function moveToTrash(pluginRoot, fileId) {
@@ -466,6 +540,8 @@ if (require.main === module) {
 module.exports = {
   closeServerClient,
   downloadWithClient,
+  renameWithClient,
+  moveToTrashWithClient,
   isRetryableReadError,
   isTransientNavigationError,
   list,

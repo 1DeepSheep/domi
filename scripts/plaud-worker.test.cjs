@@ -249,7 +249,7 @@ test("PLAUD worker retries network reads in the verified session but never repla
   const options = { sleep: async ms => { delays.push(ms); } };
   assert.equal((await runServerCommand(root, "connection", [], options)).connected, true);
   assert.deepEqual(delays, [400]); assert.equal(globalThis.__plaudServerTest.inits, 1);
-  await assert.rejects(runServerCommand(root, "trash", ["recording-file-id"], options), /ERR_CONNECTION_CLOSED/);
+  await assert.rejects(runServerCommand(root, "trash", ["recording-file-id"], options), { code: "PLAUD_EDIT_UNCONFIRMED" });
   assert.equal(globalThis.__plaudServerTest.posts, 1);
   const recovered = await runServerCommand(root, "download", ["recording-file-id", root], options);
   assert.equal(recovered.transcriptPath, path.join(root, "full.md"));
@@ -465,4 +465,81 @@ test("vendor init can publish safe diagnostics before its own deferred cleanup f
   releaseCleanup();
   await assert.rejects(pending, error => error.code === "PLAUD_SESSION_PROBE_INCOMPLETE");
   assert.equal(diagnostics.filter(diagnostic => diagnostic.code).length, 1, "later worker cleanup must not duplicate the same failure");
+});
+
+test("workspace rename and trash verify the exact file and node across pages", async () => {
+  const { renameWithClient, moveToTrashWithClient } = require("../electron/plaud-worker.cjs");
+  const id = "fixture-recording", nodeId = "fixture-node";
+  const calls = [];
+  let title = "Original";
+  const client = { recordingListPath: "/file-app/v4/recordings/all", async api(route, request) {
+    const response = data => ({ status: 200, body: { status: 0, data } });
+    if (request) {
+      calls.push(request.method);
+      if (request.method === "PATCH") {
+        assert.equal(route, "/file-app/v4/nodes/rename/fixture-node");
+        assert.deepEqual(request.data, { name: "New", origin_version: 456 });
+        title = "New";
+      } else {
+        assert.equal(route, "/file-app/v4/nodes/trash");
+        assert.deepEqual(request.data, { items: [{ node_id: nodeId, origin_version: 456 }] });
+      }
+      return response({ failed: [] });
+    }
+    if (route === "/file-app/v4/files/detail/" + id) return response({ meta: { file_id: id }, node: { node_id: nodeId, version_ms: 456, name: title } });
+    const url = new URL(route, "https://example.invalid");
+    assert.equal(url.pathname, "/file-app/v4/folders/content");
+    assert.equal(url.searchParams.get("scope"), "trash");
+    return response(url.searchParams.has("cursor") ? { items: [{ node_id: nodeId, file_id: id }] }
+      : { items: [{ node_id: "other", file_id: id }], next_cursor: "next" });
+  } };
+  assert.equal((await renameWithClient(client, id, "New")).fileName, "New");
+  assert.equal((await moveToTrashWithClient(client, id)).trashed, true);
+  assert.deepEqual(calls, ["PATCH", "DELETE"]);
+  client.api = async (_, request) => request ? { status: 200, body: { status: 0, data: { failed: [{ error_code: -1800313 }] } } }
+    : { status: 200, body: { status: 0, data: { meta: { file_id: id }, node: { node_id: nodeId, version_ms: 1, name: "Old" } } } };
+  await assert.rejects(moveToTrashWithClient(client, id), { apiStatus: -1800313, httpStatus: 200 });
+});
+
+test("a lost rename acknowledgement reads the title back without a second write", async () => {
+  const { renameWithClient } = require("../electron/plaud-worker.cjs");
+  const fileId = "fixture-recording";
+  let writes = 0;
+  const client = { recordingListPath: "/file-app/v4/recordings/all", async api(route, request) {
+    if (request) {
+      writes++;
+      return { status: 503 };
+    }
+    return { status: 200, body: { status: 0, data: { meta: { file_id: fileId },
+      node: { node_id: "fixture-node", version_ms: 3, name: writes ? "Renamed" : "Original" } } } };
+  } };
+  assert.equal((await renameWithClient(client, fileId, "Renamed")).ok, true);
+  assert.equal((await renameWithClient(client, fileId, "Renamed")).ok, true);
+  assert.equal(writes, 1);
+});
+
+test("remote missing errors in new and old queue entries do not restart automatic polling", () => {
+  const { plaudRecoveryCandidate } = require("../electron/plaud-sync-state.cjs");
+  const original = { fileId: "fixture-recording", stage: "generating", errorCode: "PLAUD_TRANSCRIPT_READ_FAILED" };
+  assert.equal(plaudRecoveryCandidate({ ...original, error: "Get file detail failed: HTTP 200; API status -1800311" }), false);
+  assert.equal(plaudRecoveryCandidate({ ...original, errorCode: "PLAUD_RECORDING_NOT_FOUND" }), false);
+  assert.equal(plaudRecoveryCandidate({ ...original, error: "Temporary error" }), true);
+});
+
+test("sleep defers background reads and ignores an obsolete result even after wake", async () => {
+  const { EventEmitter } = require("node:events");
+  const power = new EventEmitter();
+  power.getSystemIdleState = () => "active";
+  const read = require("../electron/plaud-background-reads.cjs").createPlaudBackgroundReads(power, () => {});
+  let finish, calls = 0;
+  const inFlight = read(() => new Promise(resolve => { finish = resolve; }));
+  power.emit("suspend");
+  assert.equal((await read(() => ++calls)).superseded, true);
+  power.emit("lock-screen");
+  power.emit("resume");
+  assert.equal((await read(() => ++calls)).superseded, true);
+  power.emit("unlock-screen");
+  finish({ ok: false });
+  assert.equal((await inFlight).superseded, true);
+  assert.equal(await read(() => ++calls), 1);
 });

@@ -597,6 +597,43 @@ try {
     assert.equal(await count("resume"), 1);
     assert.equal(await count("list"), 1, "Startup reads the current list before resuming existing transcripts");
   });
+  const localTranscript = { ...startupReady, queueStage: "transcript_ready", transcriptPath: "/synthetic/ready.md" };
+  await startupScenario({ allowRun: true, snapshot: snapshot([localTranscript]), resume: { hold: true } }, async ({ page, count, wait, release }) => {
+    await wait("resume", 1);
+    await page.getByRole("button", { name: "生成纪要并入库", exact: true }).click();
+    await page.getByRole("button", { name: "暂不补充，直接处理", exact: true }).click();
+    await wait("run", 1);
+    assert.equal(await count("sync"), 0, "A usable transcript starts a notes task while background recovery is held");
+    await release("resume", { ok: true, resumePendingCount: 0 });
+  });
+  await startupScenario({ manualSync: true, snapshot: { ...snapshot([localTranscript]), recoveryScope: "synthetic-scope" }, resume: { hold: true } }, async ({ page, count, wait, release }) => {
+    await wait("resume", 1);
+    await page.getByRole("button", { name: "同步 PLAUD 并生成文字稿", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "已排队，读取结束后同步" }).isDisabled(), true);
+    assert.equal(await count("sync"), 0);
+    await release("resume", { ok: true, resumePendingCount: 0 });
+    await wait("sync", 1);
+    const payload = await page.evaluate(() => window.__plaudStatusTest.calls.find(call => call.kind === "sync").payload);
+    assert.equal(payload.expectedRecoveryScope, "synthetic-scope");
+  });
+  const placeholder = item("remote-empty", { hasTranscript: true, queueStage: "uploaded",
+    resumeEligible: true, syncOutcome: "retryable", errorCode: "PLAUD_TRANSCRIPT_EMPTY" });
+  const emptyBatch = { ok: false, status: "waiting", retryableCount: 1, resumePendingCount: 1,
+    snapshot: snapshot([placeholder, localTranscript]), results: [{ fileId: placeholder.fileId, stage: "uploaded",
+      outcome: "retryable", errorCode: "PLAUD_TRANSCRIPT_EMPTY" }] };
+  await startupScenario({ snapshot: emptyBatch.snapshot, resume: { result: emptyBatch } }, async ({ page, count, wait }) => {
+    await wait("resume", 1);
+    await page.getByText("文字稿暂无内容", { exact: true }).waitFor();
+    assert.equal(await page.locator(".plaud-inline-notice").count(), 0);
+    await page.evaluate(result => window.__plaudStatusTest.plans.resume.push({ result }, { result }), emptyBatch);
+    await page.clock.fastForward(90_001);
+    await wait("resume", 2);
+    await page.clock.fastForward(90_001);
+    assert.equal(await count("resume"), 2, "The same empty batch must not acquire the browser every 90 seconds");
+    await page.clock.fastForward(90_001);
+    await wait("resume", 3);
+    assert.equal(await page.getByRole("button", { name: "生成纪要并入库", exact: true }).count(), 1);
+  });
   const supersededSnapshot = snapshot([item("superseded")], { superseded: true, paused: true,
     stale: true, retryable: true, remoteStatus: "verification_pending" });
   await startupScenario({ snapshot: snapshot([startupReady]), resume: { result: {
@@ -635,6 +672,7 @@ try {
   }
   await startupScenario({ resume: { hold: true } }, async ({ page, count, wait, release }) => {
     await wait("resume", 1);
+    await page.getByRole("button", { name: "同步 PLAUD 并生成文字稿", exact: true }).click();
     await page.getByTitle("打开 Codex 设置", { exact: true }).click();
     const settings = page.getByRole("dialog", { name: "domi 设置", exact: true });
     await settings.getByRole("button", { name: "录音转写", exact: true }).click();
@@ -643,6 +681,7 @@ try {
     await release("resume", { ok: true, resumePendingCount: 0 });
     await page.getByText("PLAUD 未启用", { exact: true }).waitFor();
     assert.equal(await count("list"), 1, "Disabling PLAUD prevents a second read after pending recovery");
+    assert.equal(await count("sync"), 0, "Disabling the connection cancels its queued manual sync");
   });
   await startupScenario({ list: { hold: true } }, async ({ page, count, wait, release }) => {
     await wait("list", 1);

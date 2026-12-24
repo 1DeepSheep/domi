@@ -1,6 +1,6 @@
 const { attachmentDisplayName } = require("../shared/attachment-names.mjs");
-const { writeNamedAttachment, removeEmptyAttachmentImportDirectory } = require("./attachment-storage.cjs");
-const { app, autoUpdater: nativeAutoUpdater, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, protocol, safeStorage, session, shell } = require("electron");
+const { lockAttachmentBatch, writeNamedAttachment, removeEmptyAttachmentImportDirectory } = require("./attachment-storage.cjs");
+const { app, autoUpdater: nativeAutoUpdater, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, protocol, safeStorage, session, shell } = require("electron");
 const { execFile } = require("node:child_process");
 const crypto = require("node:crypto");
 const { createCodexNetworkResolver } = require("./codex-network.cjs");
@@ -245,6 +245,7 @@ let codexRuntimeReadinessPromise = null;
 let activeCodexRuntime = null;
 let runtimeSourcesKey = "";
 let lastCatalogKey = "";
+let lastCatalogRefreshAt = 0;
 let stateStore = null;
 let desktopNotifications = null;
 let domiIntegration = null;
@@ -678,17 +679,18 @@ function ensureCodexRuntimeReady(startingRunId) {
   return codexRuntimeReadinessPromise;
 }
 
-// Passive checks do only local file stats until the installed CLI or model cache changes.
+// Also re-read the account catalog periodically for server-side rollouts.
 async function refreshCodexCatalog(onDemand) {
   if (applicationQuitFlushStarted || updateRestartPreparing) return null;
   const fingerprint = () => JSON.stringify([codexSources().key, codexCheckRuntimeKey(),
     stamp(path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "models_cache.json"))]);
-  if (!onDemand && fingerprint() === lastCatalogKey) return null;
+  if (!onDemand && fingerprint() === lastCatalogKey && Date.now() - lastCatalogRefreshAt < 10 * 60_000) return null;
   if (!canSwitchCodexRuntime()) return null;
   const readOnly = runtimeSourcesKey === codexSources().key && Boolean(codexClient?.initialized && codexClient.child && !codexClient.child.killed && !codexClient.intentionalClose);
   const result = await runCodexCheckCached({ force: true, readOnly });
   if (!result.connectionOk || runtimeSourcesKey !== codexSources().key) return null;
   lastCatalogKey = fingerprint();
+  lastCatalogRefreshAt = Date.now();
   return result;
 }
 
@@ -968,7 +970,9 @@ async function importLocalFiles(requestedWorkspacePath, requestedPaths, entityRe
   }
 
   const createdTargets = [];
+  let release;
   try {
+    if (isEntityWorkspace(workspacePath)) release = await lockAttachmentBatch(attachmentsDir);
     const files = [];
     const managedStagingSources = [];
     for (const sourcePath of sourcePaths) {
@@ -981,9 +985,9 @@ async function importLocalFiles(requestedWorkspacePath, requestedPaths, entityRe
       const name = logicalStagingAttachmentName(resolvedSourcePath, sourceNames);
       const targetPath = await writeNamedAttachment({
         directory: attachmentsDir, name, staging: !isEntityWorkspace(workspacePath),
+        onCreated: target => createdTargets.push(target),
         write: (target) => fs.promises.copyFile(resolvedSourcePath, target, fs.constants.COPYFILE_EXCL)
       });
-      createdTargets.push(targetPath);
       const stat = await fs.promises.stat(targetPath);
       files.push({ name, path: targetPath, size: stat.size });
       if (isEntityWorkspace(workspacePath) && managedStagingAttachment(resolvedSourcePath)) {
@@ -1003,7 +1007,7 @@ async function importLocalFiles(requestedWorkspacePath, requestedPaths, entityRe
       files: [],
       error: error instanceof Error ? error.message : String(error)
     };
-  }
+  } finally { release?.(); }
 }
 
 function sanitizedAttachmentName(candidate, index) {
@@ -1035,7 +1039,9 @@ async function importLocalFileData(requestedWorkspacePath, requestedFiles, entit
   }
 
   const createdTargets = [];
+  let release;
   try {
+    if (isEntityWorkspace(workspacePath)) release = await lockAttachmentBatch(attachmentsDir);
     const files = [];
     for (const [index, sourceFile] of sourceFiles.entries()) {
       const data = sourceFile?.data;
@@ -1051,9 +1057,9 @@ async function importLocalFileData(requestedWorkspacePath, requestedFiles, entit
       const name = sanitizedAttachmentName(sourceFile?.name, index);
       const targetPath = await writeNamedAttachment({
         directory: attachmentsDir, name, staging: !isEntityWorkspace(workspacePath),
+        onCreated: target => createdTargets.push(target),
         write: (target) => fs.promises.writeFile(target, bytes, { flag: "wx" })
       });
-      createdTargets.push(targetPath);
       const stat = await fs.promises.stat(targetPath);
       files.push({ name, path: targetPath, size: stat.size });
     }
@@ -1069,7 +1075,7 @@ async function importLocalFileData(requestedWorkspacePath, requestedFiles, entit
       files: [],
       error: error instanceof Error ? error.message : String(error)
     };
-  }
+  } finally { release?.(); }
 }
 
 async function selectLocalFiles(sender, requestedWorkspacePath, entityRequest) {
@@ -1448,9 +1454,29 @@ function installMarkdownAssetProtocol() {
   });
 }
 
+const documentMirror = require("./local-mirror.cjs");
+function localMarkdown(resolved) {
+  const settings = getAppSettings().load().settings;
+  const root = settings.localRepositoryDir;
+  if (settings.storageBackend !== "local" || !documentMirror.enabled(root)) return null;
+  const rel = path.relative(root,resolved);
+  if (path.isAbsolute(rel) || rel.split(path.sep).some(name => name.startsWith(".")) || !rel.endsWith(".md")) return null;
+  const cached = documentMirror.lookup(root,resolved);
+  if (cached) return {root,row:cached};
+  if (!/(?:^|\/)(?:纪要|研究|投资快评|研究报告)\//.test(rel) || rel.includes("原始材料/")) return null;
+  return {root,row:documentMirror.read(root,resolved)};
+}
+function localMarkdownResult(resolved,row) {
+  const size = Buffer.byteLength(row.content);
+  if (size > 8*1024*1024) throw Error("Markdown 文件超过 8 MB，暂不在 domi 中打开。");
+  return {ok:true, document:{path:resolved,name:path.basename(resolved),
+    displayName:localAttachmentDisplayName(resolved), content:row.content, size, mtimeMs:row.mtime, exportState:row.state}};
+}
 async function readMarkdownDocument(request) {
   try {
     const resolved = resolveMarkdownPath(request?.resource, request?.basePath);
+    const local = localMarkdown(resolved);
+    if (local) return localMarkdownResult(resolved,local.row);
     const stat = await fs.promises.stat(resolved);
     if (!stat.isFile()) {
       return { ok: false, error: "所选路径不是文件。" };
@@ -1485,8 +1511,17 @@ async function saveMarkdownDocument(request) {
       return { ok: false, error: "Markdown 内容超过 8 MB，无法保存。" };
     }
 
-    const currentStat = await fs.promises.stat(resolved);
     const expectedMtimeMs = Number(request.expectedMtimeMs || 0);
+    const local = localMarkdown(resolved);
+    if (local) {
+      if (expectedMtimeMs !== local.row.mtime || local.row.state === "conflict")
+        return {ok:false, conflict:true, error:"文档已变化，请核对后再保存。"};
+      if (local.row.name === documentMirror.TODO && !require("./domi-integration.cjs").parseTaskLedger(request.content).found)
+        return {ok:false,error:"请保留有效的待办数据块。"};
+      const row = documentMirror.save(local.root,resolved,request.content,local.row.digest);
+      return localMarkdownResult(resolved,row);
+    }
+    const currentStat = await fs.promises.stat(resolved);
     if (expectedMtimeMs && Math.abs(currentStat.mtimeMs - expectedMtimeMs) > 1) {
       return {
         ok: false,
@@ -3717,7 +3752,7 @@ async function runSystemDiagnostics() {
       codexNetworkDiagnostic.code].filter(Boolean).join(" · "));
   const capabilities = workflowCapabilities(codex.models);
   for (const check of capabilities.checks) push(`model-${check.id}`, check.label, check.ok,
-    check.ok ? "所需模型能力可用" : `当前连接缺少 ${check.model} / ${check.effort}`);
+    check.ok ? `${check.model} · ${check.effort}` : `当前连接缺少支持 ${check.effort} 推理的适用模型`);
   push(
     "domi-plugin-package",
     "内置 domi 插件",
@@ -4553,12 +4588,24 @@ function answerCodexUserInput(sender, request = {}) {
     : { ok: false, error: result.error || "无法提交当前选择。" };
 }
 
+const { createPlaudBackgroundReads } = require("./plaud-background-reads.cjs");
+let plaudBackgroundRead;
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
   const installation = await maybeInstallApplication({ app, dialog,
     isSafeToInstall: () => hasSingleInstanceLock && activeRuns.size === 0 && startingCodexRunIds.size === 0 && pendingRunPostProcessing.size === 0,
     onEvent: (status, detail) => appendRuntimeLog(`application-installation-${status}`, detail)
   });
   if (!installation.continueStartup) return;
+  const checkExports = (reconcile = false) => {
+    try {
+      const settings = getAppSettings().load().settings;
+      if (settings.storageBackend === "local" && documentMirror.enabled(settings.localRepositoryDir))
+        documentMirror.kick(settings.localRepositoryDir,reconcile);
+    } catch { /* retry after settings or storage recovers */ }
+  };
+  checkExports(true);
+  let exportTick = 0;
+  setInterval(() => checkExports(++exportTick % 15 === 0), 60000).unref();
   appendRuntimeLog("app-ready", {
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -4566,6 +4613,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
     arch: process.arch,
     brandUserDataMigrated: brandPaths.userDataMigration.migrated,
     brandWorkspaceMigrated: brandPaths.workspaceMigration.migrated
+  });
+  plaudBackgroundRead = createPlaudBackgroundReads(powerMonitor, () => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.webContents.isDestroyed()) win.webContents.send("domi:plaud-wake");
+    }
   });
   migrateLegacyDevelopmentWorkspace();
   ensureDemoWorkspace();
@@ -5291,7 +5343,7 @@ ipcMain.handle("domi:plaud-list", async (_event, request) => {
     const fresh = request?.fresh === true;
     const limit = Math.min(Math.max(Number(request?.limit) || 50, 1), 100);
     const offset = Math.min(Math.max(Number(request?.offset) || 0, 0), 10_000);
-    return await serviceCoordinator.run(
+    const read = () => serviceCoordinator.run(
       `domi:plaud-list:${readerScope}:${fresh ? "fresh" : "cached"}:${offset}:${limit}`,
       () => integration.plaudQueue({ offset, limit, fresh }),
       {
@@ -5302,6 +5354,7 @@ ipcMain.handle("domi:plaud-list", async (_event, request) => {
         ttlForValue: (value) => value?.ok && !value?.stale ? 15_000 : 0
       }
     );
+    return await (request?.automatic ? plaudBackgroundRead(read) : read());
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -5337,11 +5390,11 @@ ipcMain.handle("domi:plaud-sync", async (_event, request = {}) => {
 });
 ipcMain.handle("domi:plaud-resume", async () => {
   try {
-    const result = await serviceCoordinator.run(
+    const result = await plaudBackgroundRead(() => serviceCoordinator.run(
       "domi:plaud-resume",
       () => getDomiPluginActivationGate().withStableClient(() => getDomiIntegration().resumePlaudTranscripts()),
       { force: true, allowStale: false, retries: 0 }
-    );
+    ));
     serviceCoordinator.invalidate("domi:plaud-list");
     return result;
   } catch (error) {

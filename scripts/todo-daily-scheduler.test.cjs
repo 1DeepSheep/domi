@@ -65,7 +65,7 @@ test("manual update before 09:00 counts for the same day and later manual refres
   assert.equal(f.service.finish({ repositoryIdentity, token: manual.token, success: false }).state, "completed");
 });
 
-test("failures retry with bounded backoff and stop automatically after three attempts", t => {
+test("failures retry with bounded backoff and automatically recover after three attempts", t => {
   const f = fixture(t);
   let lastSuccessAt = null;
   for (let index = 0; index < 3; index += 1) {
@@ -75,18 +75,13 @@ test("failures retry with bounded backoff and stop automatically after three att
     const finished = f.service.finish({ repositoryIdentity, token: run.token, success: false });
     assert.equal(finished.lastSuccessAt, lastSuccessAt);
     assert.equal(f.service.claim({ repositoryIdentity }).claimed, false);
-    if (index < 2) {
-      assert.equal(finished.state, "retrying");
-      assert.equal(finished.nextRunAt, run.lastAttemptAt + RETRY_DELAYS_MS[index]);
-      f.setTime(finished.nextRunAt);
-    } else {
-      assert.equal(finished.state, "exhausted");
-      assert.equal(finished.nextRunAt, time(27));
-    }
+    assert.equal(finished.state, "retrying");
+    assert.equal(finished.nextRunAt, run.lastAttemptAt + RETRY_DELAYS_MS[index]);
+    f.setTime(finished.nextRunAt);
   }
-  const manual = f.service.claim({ repositoryIdentity, trigger: "manual" });
-  assert.equal(manual.claimed, true);
-  assert.equal(f.service.finish({ repositoryIdentity, token: manual.token, success: true }).state, "completed");
+  const recovered = f.service.claim({ repositoryIdentity });
+  assert.equal(recovered.claimed, true);
+  assert.equal(f.service.finish({ repositoryIdentity, token: recovered.token, success: true }).state, "completed");
 });
 
 test("a saved lease blocks renderer reloads and expires safely after a crash", t => {

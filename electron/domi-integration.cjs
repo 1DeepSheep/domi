@@ -19,12 +19,13 @@ const { PlaudSessionBroker } = require("./plaud-browser-broker.cjs");
 const { readPlaudWorkflowCompletion } = require("./plaud-workflow-completion.cjs");
 const { PlaudContextService, runPlaudContextCommand } = require("./plaud-context.cjs");
 const { RadarSourceService } = require("./radar-sources.cjs");
+const localMirror = require("./local-mirror.cjs");
 const { localTaskReceipt } = require("./task-receipt.cjs");
 const { PodcastProgress } = require("./podcast-progress.cjs");
 const { normalizeWebResource } = require("./resource-target.cjs");
 const { TaskQueue } = require("./service-coordinator.cjs");
 const { safeError: safePlaudWorkerError, plaudErrorDetails } = require("./plaud-worker.cjs");
-const { PLAUD_RECOVERY_STAGES, plaudRecordReady, plaudStageProtected, plaudRecoveryCandidate,
+const { PLAUD_RECOVERY_STAGES, plaudRecordReady, plaudStageProtected, plaudRecordingUnavailable, plaudRecoveryCandidate,
   readablePlaudTranscript, normalizePlaudSyncItem, summarizePlaudSync } = require("./plaud-sync-state.cjs");
 const CANONICAL_PROJECT_TAXONOMY = require("../shared/investment-taxonomy.json");
 
@@ -359,6 +360,8 @@ const PLAUD_SYNC_PREFLIGHT_RECOVERY_STATUSES = new Set([
 
 function safePlaudSyncError(error) {
   const message = error instanceof Error ? error.message : String(error || "");
+  if (/Get file detail failed: HTTP 200; API status -1800311$/.test(message)) return "当前 PLAUD 工作区找不到这条录音。";
+  if (/Generate file failed: HTTP 200; API status -1800907$/.test(message)) return "上次转写请求使用了旧接口。点击同步可重新检查这条录音。";
   if (/Transcript not found|transcript.*not ready|PLAUD_TRANSCRIPT_PENDING/i.test(message)) {
     return "PLAUD 文字稿尚未就绪，已保留任务，稍后继续检查。";
   }
@@ -2728,6 +2731,7 @@ class DomiIntegration {
       });
       if (includeWorkflowOnly) {
         for (const queued of activeQueueById.values()) {
+          if (plaudRecordingUnavailable(queued) && !plaudRecordReady(queued)) continue;
           merged.push(this.normalizePlaudQueueItem(queued));
         }
       }
@@ -3032,8 +3036,10 @@ class DomiIntegration {
     };
     try {
       if (supportsRecovery) {
-        const count = Math.min(100, Math.max(Number(current?.pendingCount) || 0, localPending.length, 1));
-        if (resumeOnly || current.pendingCount > 0 || localPending.length) {
+        const previouslyFailed = new Set(baseline.filter(item => item.errorCode === "PLAUD_GENERATION_REJECTED" || plaudRecordingUnavailable(item)).map(item => item.fileId));
+        const visibleRecoverable = resumeOnly ? 0 : (current.items || []).filter(item => previouslyFailed.has(item.fileId)).length;
+        const count = Math.min(100, Math.max(Number(current?.pendingCount) || 0, localPending.length, visibleRecoverable, 1));
+        if (resumeOnly || current.pendingCount > 0 || localPending.length || visibleRecoverable) {
           const execute = () => this.runJson(process.execPath, [script,
             resumeOnly ? "recover-pending" : "sync-pending", String(count), outputDir,
             resumeOnly ? "20" : "900", resumeOnly ? "3" : "8"], {
@@ -3181,13 +3187,36 @@ class DomiIntegration {
     });
   }
 
+  updatePlaudListAfterMutation(scope, fileId, fileName) {
+    const cached = this.loadPlaudSuccessfulSnapshot(scope);
+    if (cached) {
+      const match = cached.items.find(item => item.fileId === fileId);
+      if (match) {
+        const items = fileName ? cached.items.map(item => item === match ? { ...item, fileName } : item)
+          : cached.items.filter(item => item !== match);
+        const removedPending = !fileName && !match.hasTranscript && !match.hasSummary ? 1 : 0;
+        this.stateStore.saveCache(this.plaudListCacheKey(scope), { ...cached, items,
+          pendingCount: Math.max(0, (cached.pendingCount || 0) - removedPending),
+          nextOffset: fileName ? cached.nextOffset : Math.max(0, (cached.nextOffset ?? cached.items.length) - 1) });
+      }
+    }
+    if (this.plaudVerifiedSnapshot?.scope === scope) this.plaudVerifiedSnapshot = null;
+    if (this.plaudContextSeenRecords.scope === scope) {
+      const row = this.plaudContextSeenRecords.items.get(fileId);
+      if (!fileName) this.plaudContextSeenRecords.items.delete(fileId);
+      else if (row) this.plaudContextSeenRecords.items.set(fileId, { ...row, fileName });
+    }
+  }
+
   async renamePlaud(request = {}) {
     if (!this.plaudEnabled()) {
       return { ok: false, error: "PLAUD 未启用。请先在 domi 设置的“录音转写”中开启。" };
     }
     const fileId = String(request.fileId || "").trim();
     const fileName = String(request.fileName || "").trim();
-    const result = await this.runPlaudWorker("rename", [fileId, fileName]);
+    const scope = this.plaudSnapshotScope();
+    const result = await this.runPlaudWorker("rename", [fileId, fileName], undefined, { expectedScope: scope });
+    this.updatePlaudListAfterMutation(scope, fileId, result.fileName);
     await this.updatePlaudQueueTitle(fileId, result.fileName);
     return { ok: true, fileId, fileName: result.fileName };
   }
@@ -3197,7 +3226,9 @@ class DomiIntegration {
       return { ok: false, error: "PLAUD 未启用。请先在 domi 设置的“录音转写”中开启。" };
     }
     const fileId = String(request.fileId || "").trim();
-    const result = await this.runPlaudWorker("trash", [fileId]);
+    const scope = this.plaudSnapshotScope();
+    const result = await this.runPlaudWorker("trash", [fileId], undefined, { expectedScope: scope });
+    this.updatePlaudListAfterMutation(scope, fileId);
     await this.removePlaudQueueItem(fileId);
     return { ok: true, fileId: result.fileId || fileId, trashed: true };
   }
@@ -4527,9 +4558,12 @@ class DomiIntegration {
         throw new Error(`本地资料库尚未配置，无法定位 ${LOCAL_TODO_DOCUMENT_NAME}。`);
       }
       const rootPath = path.resolve(localRepositoryDir);
-      if (options.createIfMissing) ensureDocumentLibraryStructure(rootPath);
       const document = path.join(rootPath, LOCAL_TODO_DOCUMENT_NAME);
-      if (!fs.existsSync(document)) {
+      const cached = localMirror.enabled(rootPath) && localMirror.lookup(rootPath, document);
+      const existing = localMirror.enabled(rootPath) && settings.localDatabasePath
+        && fs.existsSync(settings.localDatabasePath);
+      if (!cached && !existing && options.createIfMissing) ensureDocumentLibraryStructure(rootPath);
+      if (!cached && !fs.existsSync(document)) {
         throw new Error(`当前本地资料库中未找到“${LOCAL_TODO_DOCUMENT_NAME}”。`);
       }
       return {
@@ -4597,12 +4631,16 @@ class DomiIntegration {
   async fetchTaskLedger(options = {}) {
     const source = options.source || await this.taskDocumentSource(options);
     if (source.backend === "local") {
-      const content = fs.readFileSync(source.document, "utf8");
+      const root = path.dirname(source.document);
+      const row = localMirror.enabled(root) ? localMirror.read(root, source.document, text => {
+        if (!parseTaskLedger(text).found) throw Error("待办文件数据块无效，已停止导入。");
+      }) : null;
+      const content = row?.content ?? fs.readFileSync(source.document, "utf8");
       const parsed = parseTaskLedger(content);
       if (!parsed.found) {
         throw new Error(parsed.error || `${LOCAL_TODO_DOCUMENT_NAME} 尚未初始化待办事项数据块。`);
       }
-      return { ...parsed, source, content };
+      return { ...parsed, source, content, row };
     }
     const result = await this.withFeishuReadRetry(() => this.lark([
       "docs",
@@ -4661,8 +4699,11 @@ class DomiIntegration {
     }
     try {
       const source = await this.taskDocumentSource({ createIfMissing: true });
-      const { ledger, content } = await this.fetchTaskLedger({ source });
-      const integrity = source.backend === "local" ? localTaskReceipt(source.document, content, ledger) : {};
+      const { ledger, content, row } = await this.fetchTaskLedger({ source });
+      const integrity = source.backend === "local" ? {
+        ...localTaskReceipt(source.document, content, ledger, row?.receipt),
+        ...(row ? { exportState:row.state } : {})
+      } : {};
       return this.saveTaskBoardCache(ledger, source.cacheIdentity, { integrity });
     } catch (error) {
       if (cached) {
@@ -4711,10 +4752,14 @@ class DomiIntegration {
 
     if (current.source.backend === "local") {
       const nextContent = replaceTaskLedgerDocumentContent(current.content, current.ledger);
-      const temporaryPath = `${current.source.document}.tmp-${process.pid}-${Date.now()}`;
-      fs.writeFileSync(temporaryPath, nextContent, { encoding: "utf8", mode: 0o600 });
-      fs.renameSync(temporaryPath, current.source.document);
-      fs.chmodSync(current.source.document, 0o600);
+      if (current.row) {
+        localMirror.save(path.dirname(current.source.document), current.source.document, nextContent, current.row.digest);
+      } else {
+        const temporaryPath = `${current.source.document}.tmp-${process.pid}-${Date.now()}`;
+        fs.writeFileSync(temporaryPath, nextContent, { encoding: "utf8", mode: 0o600 });
+        fs.renameSync(temporaryPath, current.source.document);
+        fs.chmodSync(current.source.document, 0o600);
+      }
     } else {
       await this.lark([
         "docs",
@@ -4744,7 +4789,10 @@ class DomiIntegration {
     return {
       ok: true,
       task: verifiedTask,
-      snapshot: this.saveTaskBoardCache(verified.ledger, verified.source.cacheIdentity)
+      snapshot: this.saveTaskBoardCache(verified.ledger, verified.source.cacheIdentity, {
+        integrity: verified.row ? { exportState:verified.row.state,
+          ...localTaskReceipt(verified.source.document,verified.content,verified.ledger,verified.row.receipt) } : {}
+      })
     };
   }
 

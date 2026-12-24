@@ -19,6 +19,7 @@ function fixture({ mode = "success" } = {}) {
         options = value;
         return { close: () => closed.push(true), request: async (method, params) => {
           calls.push({ method, params });
+          if (method === "model/list") return { data: [{ id: "gpt-8-terra", supportedReasoningEfforts: [{ reasoningEffort: "low" }] }] };
           if (method === "thread/start") {
             if (mode === "deferred") return new Promise(resolve => { finishThread = resolve; });
             return { thread: { id: "recall-thread" } };
@@ -51,14 +52,16 @@ test("a recall uses a disposable thread with tools disabled and never invokes wo
   const f = fixture();
   const result = await generatePlaudRecall(f.input);
   assert.equal(result.summary, JSON.parse(response).summary);
-  assert.deepEqual(f.calls.map(x => x.method), ["thread/start", "turn/start"]);
-  assert.equal(f.calls[0].params.ephemeral, true);
-  assert.deepEqual(f.calls[0].params.environments, []);
-  assert.equal(f.calls[0].params.sandbox, "read-only");
-  assert.equal(f.calls[0].params.config["features.plugins"], false);
-  assert.equal(f.calls[0].params.config["features.shell_tool"], false);
-  assert.equal(f.calls[1].params.effort, "low");
-  assert.equal(f.calls[1].params.outputSchema.required.includes("evidence"), true);
+  assert.deepEqual(f.calls.map(x => x.method), ["model/list", "thread/start", "turn/start"]);
+  assert.equal(f.calls[1].params.model, "gpt-8-terra");
+  assert.equal(f.calls[2].params.model, "gpt-8-terra");
+  assert.equal(f.calls[1].params.ephemeral, true);
+  assert.deepEqual(f.calls[1].params.environments, []);
+  assert.equal(f.calls[1].params.sandbox, "read-only");
+  assert.equal(f.calls[1].params.config["features.plugins"], false);
+  assert.equal(f.calls[1].params.config["features.shell_tool"], false);
+  assert.equal(f.calls[2].params.effort, "low");
+  assert.equal(f.calls[2].params.outputSchema.required.includes("evidence"), true);
   assert.equal(fs.existsSync(f.options().cwd), false);
   assert.ok(f.closed.length > 0);
 });
@@ -77,7 +80,7 @@ test("timeout includes thread startup and a late response cannot start a model t
   await assert.rejects(generatePlaudRecall({ ...f.input, timeoutMs: 20 }), { code: "PLAUD_RECALL_TIMEOUT" });
   f.finishThread();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(f.calls.map(x => x.method), ["thread/start"]);
+  assert.deepEqual(f.calls.map(x => x.method), ["model/list", "thread/start"]);
 });
 
 test("submitting context can cancel only its optional recall, including during startup", async () => {
@@ -88,7 +91,7 @@ test("submitting context can cancel only its optional recall, including during s
   await assert.rejects(pending, /already submitted/);
   f.finishThread();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.calls.length, 1);
+  assert.deepEqual(f.calls.map(x => x.method).filter(x => x === "turn/start"), []);
 });
 
 test("duplicate hints share one bounded request; account and transcript bindings remain independent", async () => {

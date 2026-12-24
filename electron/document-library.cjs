@@ -83,6 +83,8 @@ function assertInsideRoot(rootPath, candidatePath, allowRoot = true) {
 
 function ensureLocalTodoDocument(rootPath) {
   const todoDocumentPath = path.join(rootPath, LOCAL_TODO_DOCUMENT_NAME);
+  const mirror = require("./local-mirror.cjs");
+  if (mirror.enabled(rootPath) && mirror.lookup(rootPath,todoDocumentPath)) return todoDocumentPath;
   try {
     fs.writeFileSync(todoDocumentPath, LOCAL_TODO_DOCUMENT_CONTENT, {
       encoding: "utf8",

@@ -51,7 +51,7 @@ test("upgrading in place defers through a running turn, switches once, and respe
     }),
     newestRuntime: async (_managed, [candidate]) => ({ ok: true, path: "/desktop", identity: candidate.identity })
   });
-  vm.runInContext(source.slice(source.indexOf("function canSwitchCodexRuntime("), source.indexOf("// Passive checks")), context);
+  vm.runInContext(source.slice(source.indexOf("function canSwitchCodexRuntime("), source.indexOf("async function refreshCodexCatalog(")), context);
   const ready = context.ensureCodexRuntimeReady;
   await Promise.all([ready(), ready()]);
   assert.equal(preparations, 1);
@@ -69,4 +69,35 @@ test("upgrading in place defers through a running turn, switches once, and respe
   assert.equal(resets, initial + 1);
   custom = "/custom";
   assert.equal((await ready()).path, custom);
+});
+
+test("an open workbench refreshes a changed runtime immediately and a server-only catalog after ten minutes", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "../electron/main.cjs"), "utf8");
+  let time = 1_000_000, calls = 0, runtime = "installed", busy = false;
+  const context = vm.createContext({
+    path, process, os: require("node:os"), Date: { now: () => time },
+    lastCatalogKey: "", lastCatalogRefreshAt: 0, applicationQuitFlushStarted: false, updateRestartPreparing: false,
+    codexSources: () => ({ key: runtime }), codexCheckRuntimeKey: () => runtime,
+    stamp: () => "unchanged-cache", canSwitchCodexRuntime: () => !busy,
+    runtimeSourcesKey: runtime, codexClient: { initialized: true, child: {} },
+    runCodexCheckCached: async () => { calls++; return { connectionOk: true }; }
+  });
+  vm.runInContext(source.slice(source.indexOf("async function refreshCodexCatalog("),
+    source.indexOf("async function resolveCodexInstallerProxyEnvironment(")), context);
+  const refresh = context.refreshCodexCatalog;
+  await refresh(false);
+  time += 60_000;
+  await refresh(false);
+  assert.equal(calls, 1);
+  time += 540_000;
+  await refresh(false);
+  assert.equal(calls, 2);
+  runtime = context.runtimeSourcesKey = "updated";
+  busy = true;
+  await refresh(false);
+  assert.equal(calls, 2);
+  busy = false;
+  await refresh(false);
+  await refresh(true);
+  assert.equal(calls, 4);
 });

@@ -80,6 +80,38 @@ function todoFixture(t) {
   return { ...f, document, input };
 }
 
+test("offline plugin merge is visible to the client and status edits flow back to the plugin", async t => {
+  const f = todoFixture(t);
+  const libraryDir = path.join(f.root,"isolated","Library","CloudStorage","test");
+  fs.mkdirSync(path.dirname(libraryDir),{recursive:true});
+  fs.renameSync(f.libraryDir,libraryDir);
+  const document = path.join(libraryDir,path.basename(f.document));
+  t.mock.method(os,"homedir",()=>f.root);
+  t.mock.method(require("node:child_process"),"spawn",()=>({on(){},unref(){}}));
+  const plugin = require(path.join(pluginRoot,"skills/todo/scripts/todo-ledger.js"));
+  const mirror = require("../electron/local-mirror.cjs");
+  plugin.readLocalLedger(document);
+  fs.renameSync(libraryDir,libraryDir+"-away");
+  const merged = plugin.mergeLocalLedger(document,f.input);
+  const {DomiIntegration} = require("../electron/domi-integration.cjs");
+  const service = Object.create(DomiIntegration.prototype);
+  service.configProvider = () => ({storageBackend:"local",localRepositoryDir:libraryDir});
+  service.stateStore = {loadCache:()=>null,saveCache:()=>{}};
+  const board = await service.taskBoard();
+  assert.ok(board.ok,board.error);
+  assert.deepEqual(board.syncReceipt,merged.receipt);
+  assert.equal(board.exportState,"pending");
+  const changed = await service.updateTask({taskId:"new",status:"done"});
+  assert.ok(changed.ok);
+  assert.equal(plugin.readLocalLedger(document).ledger.tasks.find(x=>x.id==="new").status,"done");
+  assert.throws(()=>plugin.readRunReceipt(document,f.input.runId));
+  assert.equal(fs.existsSync(libraryDir),false);
+  fs.renameSync(libraryDir+"-away",libraryDir);
+  assert.equal(mirror.flush(libraryDir,true).synced,1);
+  assert.ok(fs.readFileSync(document,"utf8").includes("用户原文"));
+  assert.equal((await service.taskBoard()).exportState,"synced");
+});
+
 test("real plugin local-merge receipt and normalized ledger match client fields and hashes", t => {
   const f = todoFixture(t);
   const merged = f.cli("skills/todo/scripts/todo-ledger.js", ["local-merge", f.document], f.input);

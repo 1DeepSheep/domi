@@ -84,7 +84,7 @@ import { previewSourcingSnapshot } from "./sourcing-preview";
 import { sourcingFollowUpRequest } from "./sourcing-follow-up";
 import type { SourcingCandidate } from "./sourcing-types";
 import PlaudContextCard, { type PlaudContextDraft } from "./components/PlaudContextCard";
-import { canGeneratePlaudNotes, hasImmediatelyRecoverablePlaudItems, hasRecoverablePlaudItems, plaudAccessForRequest, plaudCompletionFileId, plaudItemPresentation, plaudConnectionSummary, mergePlaudSnapshot, plaudQueueSummary, plaudReadFailureSnapshot, plaudReadRetryDelay, plaudSafeError, plaudSnapshotForScope, plaudSyncFeedback, type PlaudFeedback, type PlaudFeedbackTone } from "./plaud-status";
+import { canGeneratePlaudNotes, deferPlaudEmptyRetry, nextPlaudEmptyRetry, type PlaudEmptyRetry, hasImmediatelyRecoverablePlaudItems, hasRecoverablePlaudItems, plaudAccessForRequest, plaudCompletionFileId, plaudItemPresentation, plaudConnectionSummary, mergePlaudSnapshot, plaudQueueSummary, plaudReadFailureSnapshot, plaudReadRetryDelay, plaudSafeError, plaudSnapshotForScope, plaudSyncFeedback, type PlaudFeedback, type PlaudFeedbackTone } from "./plaud-status";
 import { restorePlaudOnStartup } from "./plaud-startup";
 import { planPlaudSyncContinuation, type PlaudSyncIntent } from "./plaud-sync-intent";
 import {
@@ -174,6 +174,7 @@ import {
   SkillHubUserSkill,
   UpdateStatus
 } from "./env";
+import { replacementModel } from "../shared/workflow-models.mjs";
 import {
   type DomiModelPolicyRunKind,
   resolveDomiModelPolicy
@@ -2042,6 +2043,7 @@ function App() {
   const [plaudLoading, setPlaudLoading] = useState(false);
   const [plaudLoadingMore, setPlaudLoadingMore] = useState(false);
   const [plaudSyncing, setPlaudSyncing] = useState(false);
+  const [plaudManualQueued, setPlaudManualQueued] = useState(false);
   const [plaudResuming, setPlaudResuming] = useState(false);
   const [plaudResumePendingCount, setPlaudResumePendingCount] = useState<number | null>(null);
   const [plaudError, setPlaudError] = useState("");
@@ -2228,7 +2230,9 @@ function App() {
   const plaudSyncIntentEpochRef = useRef(0);
   const plaudContinuationPromiseRef = useRef<Promise<void> | null>(null);
   const plaudListOwnerRef = useRef<object | null>(null);
-  const plaudSyncOwnerRef = useRef<object | null>(null);
+  const plaudSyncOwnerRef = useRef<{ resumeOnly: boolean } | null>(null);
+  const plaudEmptyRetryRef = useRef<PlaudEmptyRetry | null>(null);
+  const plaudQueuedSyncRef = useRef<object | null>(null);
   const plaudSnapshotRevisionRef = useRef(0);
   const plaudMutationIdsRef = useRef(new Set<string>());
   const launchingPlaudIdsRef = useRef(new Set<string>());
@@ -2798,15 +2802,14 @@ function App() {
   useEffect(() => {
     if (skillsExpanded) selectedSkillButtonRef.current?.scrollIntoView({ block: "nearest" });
   }, [skillsExpanded, selectedWorkflowId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!documentLibrarySidebarExpanded) return;
-    const frame = window.requestAnimationFrame(() => {
-      const tree = documentLibraryTreeRef.current;
-      const library = tree?.closest(".sidebar-document-library");
-      if (document.activeElement?.matches("input, textarea") && library?.contains(document.activeElement)) return;
-      tree?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    });
-    return () => window.cancelAnimationFrame(frame);
+    // Reveal rows before the first paint, even when the navigation pane is
+    // shorter than its contents. Never move a focused search or editor.
+    const tree = documentLibraryTreeRef.current;
+    const library = tree?.closest(".sidebar-document-library");
+    if (document.activeElement?.matches("input, textarea") && library?.contains(document.activeElement)) return;
+    tree?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   }, [documentLibrarySidebarExpanded]);
   const allWorkflows = useMemo(
     () => [...workflows, ...userSkillWorkflows],
@@ -2833,12 +2836,12 @@ function App() {
     if (!codexStatus?.models.length) return undefined;
     if (model !== "default") {
       const explicit = codexStatus.models.find((item) => item.id === model);
-      if (explicit) return explicit;
+      return explicit || replacementModel(codexStatus.models, model, reasoningEffort, serviceTier);
     }
     return codexStatus.models.find((item) => item.id === codexStatus.configuredModel)
-      || codexStatus.models.find((item) => item.isDefault)
-      || codexStatus.models[0];
-  }, [codexStatus, model]);
+      || replacementModel(codexStatus.models, codexStatus.configuredModel, reasoningEffort, serviceTier)
+      || codexStatus.models.find(item => item.isDefault) || codexStatus.models[0];
+  }, [codexStatus, model, reasoningEffort, serviceTier]);
 
   const effectiveReasoningEffort = reasoningEffort === "default"
     ? codexStatus?.configuredReasoningEffort || selectedModel?.defaultReasoningEffort || "medium"
@@ -2875,11 +2878,11 @@ function App() {
     });
     if (selection.policyClass === "inherit" && codexStatus?.authMode === "chatgpt" && codexStatus.models.length) {
       const available = (id: string) => codexStatus.models.some(item => item.id === id);
-      if (selection.model !== "default" && !available(selection.model)) {
-        throw new Error(`当前 Codex 模型列表中已没有 ${selection.model}，请在输入框右下角重新选择模型。`);
-      }
-      if (selection.model === "default" && codexStatus.configuredModel && !available(codexStatus.configuredModel)) {
-        return { ...selection, model: (codexStatus.models.find(item => item.isDefault) || codexStatus.models[0]).id };
+      const previous = selection.model === "default" ? codexStatus.configuredModel : selection.model;
+      if (previous && !available(previous)) {
+        const successor = replacementModel(codexStatus.models, previous, selection.reasoningEffort, selection.serviceTier);
+        if (successor) return { ...selection, model: successor.id };
+        throw new Error(`原模型 ${previous} 已下线，当前连接没有兼容此推理强度和速度的模型，请调整运行设置。`);
       }
     }
     return selection;
@@ -3583,6 +3586,7 @@ function App() {
     plaudSyncPromiseRef.current = null;
     plaudListOwnerRef.current = null;
     plaudSyncOwnerRef.current = null;
+    plaudEmptyRetryRef.current = null;
     setPlaudSnapshot(null);
     setPlaudInitializing(false);
     setPlaudError("");
@@ -3710,11 +3714,17 @@ function App() {
     const offline = () => setPlaudNetworkOnline(false);
     const focus = () => recover();
     const visible = () => { if (document.visibilityState === "visible") recover(); };
+    const unsubscribeWake = workbench.onPlaudWake?.(() => {
+      if (navigator.onLine === false || !currentPlaudScope() || plaudReaderBusyRef.current || plaudSyncIntentRef.current) return;
+      if (Number(plaudSnapshotRef.current?.retryAt) > Date.now()) return;
+      void refreshPlaudAfterIdle({ automatic: true });
+    });
     window.addEventListener("online", online);
     window.addEventListener("offline", offline);
     window.addEventListener("focus", focus);
     document.addEventListener("visibilitychange", visible);
     return () => {
+      unsubscribeWake?.();
       window.removeEventListener("online", online);
       window.removeEventListener("offline", offline);
       window.removeEventListener("focus", focus);
@@ -6293,6 +6303,8 @@ function App() {
   }
 
   function cancelPlaudSyncIntent() {
+    plaudQueuedSyncRef.current = null;
+    setPlaudManualQueued(false);
     plaudSyncIntentEpochRef.current += 1;
     setPlaudSyncIntent(null);
   }
@@ -6393,7 +6405,7 @@ function App() {
     const request = (async (): Promise<DomiPlaudSnapshot | null> => {
       try {
         plaudLastRemoteAttemptAtRef.current = Date.now();
-        const response = await Promise.resolve().then(() => workbench.listPlaud({ fresh, offset: 0, limit: 50 }));
+        const response = await Promise.resolve().then(() => workbench.listPlaud({ fresh, automatic, offset: 0, limit: 50 }));
         if (response.superseded) return null;
         const result = plaudSnapshotForScope(response, !plaudNeedsFreshListRef.current);
         if (currentPlaudRequest(revision)) {
@@ -6431,7 +6443,7 @@ function App() {
           // Release the list lock before handing off a confirmed remote
           // transcript to the existing read/download-only recovery operation.
           if (currentPlaudRequest(revision) && hasImmediatelyRecoverablePlaudItems(refreshedSnapshot)) {
-            void syncPlaudQueue({ resumeOnly: true });
+            void syncPlaudQueue({ resumeOnly: true, observedSnapshot: refreshedSnapshot });
           }
         }
       }
@@ -6525,10 +6537,37 @@ function App() {
     return request;
   }
 
-  async function syncPlaudQueue({ resumeOnly = false, continuation = null }: { resumeOnly?: boolean; continuation?: PlaudSyncIntent | null } = {}): Promise<DomiPlaudSyncResult | null> {
+  async function requestManualPlaudSync() {
+    const reading = plaudSyncPromiseRef.current;
+    if (!reading || !plaudSyncOwnerRef.current?.resumeOnly) return syncPlaudQueue();
+    if (plaudQueuedSyncRef.current) return;
+    const scope = plaudScopeVersionRef.current;
+    const token = {};
+    const expectedScope = plaudSnapshotRef.current?.recoveryScope;
+    plaudQueuedSyncRef.current = token;
+    setPlaudManualQueued(true);
+    try {
+      const result = await reading;
+      if (scope !== plaudScopeVersionRef.current || !currentPlaudScope() || plaudQueuedSyncRef.current !== token) return;
+      if (!result || result.superseded || result.snapshot?.superseded || navigator.onLine === false) {
+        setPlaudNotice("这次同步尚未开始，请重新点击同步。", "waiting");
+        return;
+      }
+      await syncPlaudQueue({ expectedScope });
+    } finally {
+      if (plaudQueuedSyncRef.current === token) {
+        plaudQueuedSyncRef.current = null;
+        setPlaudManualQueued(false);
+      }
+    }
+  }
+
+  async function syncPlaudQueue({ resumeOnly = false, continuation = null, observedSnapshot = plaudSnapshotRef.current, expectedScope }:
+    { resumeOnly?: boolean; continuation?: PlaudSyncIntent | null; observedSnapshot?: DomiPlaudSnapshot | null; expectedScope?: string } = {}): Promise<DomiPlaudSyncResult | null> {
     const scope = plaudScopeVersionRef.current;
     if ((resumeOnly || continuation) && navigator.onLine === false) return null;
-    if (resumeOnly && plaudSyncIntentRef.current) return null;
+    if (resumeOnly && (plaudSyncIntentRef.current || plaudQueuedSyncRef.current
+      || deferPlaudEmptyRetry(plaudEmptyRetryRef.current, observedSnapshot, Date.now()))) return null;
     if (!resumeOnly && !continuation) cancelPlaudSyncIntent();
     const intentEpoch = plaudSyncIntentEpochRef.current;
     const intentDeadline = continuation?.expiresAt ?? Date.now() + 15 * 60_000;
@@ -6542,23 +6581,27 @@ function App() {
     if (plaudMutationIdsRef.current.size > 0) return null;
     const revision = ++plaudSnapshotRevisionRef.current;
     const readerGeneration = plaudReaderEventGenerationRef.current;
-    const owner = {};
+    const owner = { resumeOnly };
     plaudSyncOwnerRef.current = owner;
     setPlaudSyncing(true);
     setPlaudResuming(resumeOnly);
-    if (!resumeOnly) setPlaudError("");
-    setPlaudNotice("");
+    if (!resumeOnly) {
+      plaudEmptyRetryRef.current = null;
+      setPlaudError("");
+      setPlaudNotice("");
+    }
     const request = (async (): Promise<DomiPlaudSyncResult | null> => {
       try {
         if ((resumeOnly || continuation) && navigator.onLine === false) return null;
         plaudLastRemoteAttemptAtRef.current = Date.now();
         const result = await Promise.resolve().then(() => resumeOnly ? workbench.resumePlaudTranscripts()
-          : workbench.syncPlaud(continuation ? { expectedRecoveryScope: continuation.recoveryScope } : undefined));
+          : workbench.syncPlaud(continuation || expectedScope ? { expectedRecoveryScope: continuation?.recoveryScope ?? expectedScope } : undefined));
         if (result.superseded || result.snapshot?.superseded) {
           if (!resumeOnly && currentPlaudRequest(revision)) setPlaudSyncIntent(null);
           return null;
         }
         if (!currentPlaudRequest(revision)) return result;
+        plaudEmptyRetryRef.current = nextPlaudEmptyRetry(result, plaudEmptyRetryRef.current, Date.now());
         if (!resumeOnly && intentEpoch === plaudSyncIntentEpochRef.current) {
           setPlaudSyncIntent(planPlaudSyncContinuation(result, plaudScopeVersionRef.current, continuation, Date.now(), intentDeadline));
         }
@@ -6573,6 +6616,7 @@ function App() {
           }
         }
         setPlaudResumePendingCount(typeof result.resumePendingCount === "number" ? Math.max(0, result.resumePendingCount) : null);
+        if (resumeOnly && plaudEmptyRetryRef.current) return result;
         if (resumeOnly && result.snapshot && (!result.snapshot.ok || result.snapshot.stale)) {
           // Connection feedback belongs to the compact status, not a second
           // failure banner above the same retained recordings.
@@ -11728,7 +11772,9 @@ function App() {
             <TodoPriorities
               tasks={managedTasksByCategory.active}
               now={todoNow}
-              subtitle={dailyCaption}
+              subtitle={domiTaskBoard?.exportState === "conflict"
+                ? "本机和同步目录都有修改，两个版本已保留，请核对后合并"
+                : domiTaskBoard?.exportState === "pending" ? "已保存到本机，正在等待写入同步目录" : dailyCaption}
               onExecute={task => void executeManagedTask(task)}
               busy={Boolean(domiTaskMutationId || executingSuggestionId)}
               busyTaskId={executingSuggestionId?.startsWith("managed:") ? executingSuggestionId.slice(8) : domiTaskMutationId}
@@ -13916,7 +13962,7 @@ function App() {
                   disabled={!codexConnected}
                 >
                   <Zap className="model-picker-zap" size={14} />
-                  <span>{selectedModel?.name.replace("GPT-5.6-", "") || "推荐模型"}</span>
+                  <span>{selectedModel?.name || "推荐模型"}</span>
                   <small>{reasoningLabel(effectiveReasoningEffort)} · {speedLabel(effectiveServiceTier)}</small>
                   <ChevronDown size={14} />
                 </button>
@@ -15102,7 +15148,7 @@ function App() {
                               className="plaud-notes-action"
                               type="button"
                               title="使用 domi 插件生成纪要并完成符合条件的项目入库"
-                              disabled={notesRunning || plaudSyncing || plaudLoading || Boolean(deletingPlaudId)}
+                              disabled={notesRunning || deleting || renaming}
                               onClick={() => void runPlaudNotesWorkflow(item)}
                             >
                               {notesRunning
@@ -15121,7 +15167,7 @@ function App() {
                               className="plaud-transcript-action"
                               type="button"
                               title="打开文字稿"
-                              disabled={Boolean(deletingPlaudId)}
+                              disabled={deleting}
                               onClick={() => void openMarkdown(item.transcriptPath)}
                             >
                               <FileText size={12} />
@@ -15161,13 +15207,13 @@ function App() {
                     <button
                       className="domi-run-button"
                       type="button"
-                      onClick={() => void syncPlaudQueue()}
-                      disabled={plaudReaderBusy || plaudInitializing || plaudSyncing || plaudLoading || plaudLoadingMore || Boolean(renamingPlaudId) || Boolean(deletingPlaudId)}
+                      onClick={() => void requestManualPlaudSync()}
+                      disabled={plaudManualQueued || plaudReaderBusy || (plaudInitializing && !plaudResuming) || (plaudSyncing && !plaudResuming) || plaudLoading || plaudLoadingMore || Boolean(renamingPlaudId) || Boolean(deletingPlaudId)}
                     >
-                      <RefreshCw className={plaudInitializing || plaudSyncing || plaudLoading || plaudLoadingMore ? "spinning" : ""} size={14} />
-                      {plaudReaderBusy ? "任务完成后自动更新录音" : plaudSyncing ? plaudResuming ? "正在核对待处理文字稿" : "正在同步并生成文字稿"
+                      <RefreshCw className={plaudManualQueued || (plaudInitializing || plaudSyncing) && !plaudResuming || plaudLoading || plaudLoadingMore ? "spinning" : ""} size={14} />
+                      {plaudManualQueued ? "已排队，读取结束后同步" : plaudReaderBusy ? "任务完成后自动更新录音" : plaudSyncing && !plaudResuming ? "正在同步并生成文字稿"
                         : plaudLoading || plaudLoadingMore ? "正在读取最近录音"
-                          : plaudInitializing ? "正在检查最近录音" : "同步 PLAUD 并生成文字稿"}
+                          : plaudInitializing && !plaudResuming ? "正在检查最近录音" : "同步 PLAUD 并生成文字稿"}
                     </button>
                     {podcastError && <div className="plaud-item-detail attention" role="status">播客任务：{podcastError}</div>}
                   </>
