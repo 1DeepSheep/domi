@@ -5,11 +5,16 @@ const crypto = require("node:crypto");
 const { CodexAppServer } = require("./codex-app-server.cjs");
 const requirements = require("../shared/model-requirements.json");
 
+const { workflowModel } = require("../shared/workflow-models.mjs");
+
 function workflowCapabilities(models = []) {
   const checks = Object.entries(requirements).map(([id, required]) => {
-    const model = models.find(item => item.id === required.model);
-    const ok = Boolean(model?.supportedReasoningEfforts?.some(item => item.id === required.effort));
-    return { id, ...required, ok };
+    const { label, effort } = required;
+    try {
+      return { id, label, effort, model: workflowModel(models, id).id, ok: true };
+    } catch {
+      return { id, label, effort, model: "", ok: false };
+    }
   });
   return { ok: checks.every(item => item.ok), checks };
 }
@@ -35,11 +40,12 @@ async function verifyCodexWorkflow({ runtime, models, version, workspacePath,
   setStage = () => {} }) {
   const capabilities = workflowCapabilities(models);
   if (!capabilities.ok) {
-    const missing = capabilities.checks.filter(item => !item.ok).map(item => `${item.label}（${item.model} / ${item.effort}）`).join("、");
+    const missing = capabilities.checks.filter(item => !item.ok).map(item => `${item.label}（${item.effort}）`).join("、");
     return { ok: false, modelOk: false, toolOk: false, capabilities,
       diagnosticCode: "DOMI_WORKFLOW_MODELS_UNAVAILABLE",
       error: `当前连接缺少 ${missing}。请使用支持这些能力的 Codex 连接；已保留现有设置。` };
   }
+  const premium = capabilities.checks.find(item => item.id === "premium");
   setStage("workspace");
   verifyWorkspace(workspacePath);
   signal?.throwIfAborted();
@@ -85,14 +91,14 @@ async function verifyCodexWorkflow({ runtime, models, version, workspacePath,
     setStage("model-tool");
     const run = (async () => {
       const result = await client.request("thread/start", {
-        cwd: directory, model: requirements.premium.model, serviceTier: null,
+        cwd: directory, model: premium.model, serviceTier: null,
         ephemeral: true, approvalPolicy: "never", sandbox: "read-only", allowProviderModelFallback: false,
-        serviceName: "domi", config: { web_search: "disabled", model_reasoning_effort: requirements.premium.effort },
+        serviceName: "domi", config: { web_search: "disabled", model_reasoning_effort: premium.effort },
         baseInstructions: "这是安装验证。仅执行请求中的一次只读命令，不访问其他文件或网络。",
         developerInstructions: "只验证 shell 输出并回复指定标记。"
       });
-      if (result?.model !== requirements.premium.model
-        || (result.reasoningEffort && result.reasoningEffort !== requirements.premium.effort)) {
+      if (result?.model !== premium.model
+        || (result.reasoningEffort && result.reasoningEffort !== premium.effort)) {
         throw new Error("当前服务返回的模型能力与所需配置不一致，请检查 Codex 连接。");
       }
       signal?.throwIfAborted();
@@ -101,7 +107,7 @@ async function verifyCodexWorkflow({ runtime, models, version, workspacePath,
       if (!threadId) throw new Error("Codex 未创建验证任务。");
       for (const event of buffered.splice(0)) receive(...event);
       const response = await client.request("turn/start", {
-        threadId, model: requirements.premium.model, effort: requirements.premium.effort, serviceTier: null,
+        threadId, model: premium.model, effort: premium.effort, serviceTier: null,
         input: [{ type: "text", text: `请使用 shell 工具恰好执行一次 printf '${marker}'，确认输出后，最终只回复 ${marker}。` }]
       });
       const acceptedTurn = response?.turn?.id;

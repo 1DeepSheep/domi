@@ -122,6 +122,11 @@ contextBridge.exposeInMainWorld("workbench", {
   listPlaud: (request) => ipcRenderer.invoke("domi:plaud-list", request),
   syncPlaud: (request) => ipcRenderer.invoke("domi:plaud-sync", request),
   resumePlaudTranscripts: () => ipcRenderer.invoke("domi:plaud-resume"),
+  onPlaudWake: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on("domi:plaud-wake", handler);
+    return () => ipcRenderer.removeListener("domi:plaud-wake", handler);
+  },
   onPlaudReaderAvailability: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on("domi:plaud-reader-availability", handler);

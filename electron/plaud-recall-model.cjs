@@ -2,7 +2,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { CodexAppServer } = require("./codex-app-server.cjs");
-const requirements = require("../shared/model-requirements.json");
+const { workflowModel } = require("../shared/workflow-models.mjs");
+const { visibleModels } = require("./codex-discovery.cjs");
 
 const CONVERSATION_TYPES = ["创业公司交流", "行业专家访谈", "投资同业交流", "内部讨论", "其他 / 不确定"];
 const RECALL_SCHEMA = {
@@ -93,8 +94,11 @@ async function generatePlaudRecall({ sourceText, runtimeProvider, version,
     signal?.throwIfAborted();
     timer = setTimeout(() => fail(recallFailure("PLAUD_RECALL_TIMEOUT", "先展示文字稿线索，会议信息可以继续填写。")), timeoutMs);
     const operation = (async () => {
+      const catalog = await visibleModels(client, timeoutMs);
+      if (stopped) throw recallFailure("PLAUD_RECALL_CANCELLED", "回忆提示已停止。");
+      const model = workflowModel(catalog.data, "economy", { effort: "low" }).id;
       const started = await client.request("thread/start", {
-        cwd: directory, model: requirements.economy.model, serviceTier: null,
+        cwd: directory, model: model, serviceTier: null,
         ephemeral: true, approvalPolicy: "never", sandbox: "read-only",
         environments: [], selectedCapabilityRoots: [], dynamicTools: [],
         allowProviderModelFallback: false, serviceName: "domi",
@@ -109,11 +113,11 @@ async function generatePlaudRecall({ sourceText, runtimeProvider, version,
       if (stopped) throw recallFailure("PLAUD_RECALL_CANCELLED", "回忆提示已停止。");
       signal?.throwIfAborted();
       threadId = started?.thread?.id;
-      if (!threadId || (started.model && started.model !== requirements.economy.model)) throw recallFailure("PLAUD_RECALL_MODEL_UNAVAILABLE", "回忆提示模型暂不可用。");
+      if (!threadId || (started.model && started.model !== model)) throw recallFailure("PLAUD_RECALL_MODEL_UNAVAILABLE", "回忆提示模型暂不可用。");
       for (const event of buffered.splice(0)) receive(...event);
       if (stopped) throw recallFailure("PLAUD_RECALL_CANCELLED", "回忆提示已停止。");
       const accepted = await client.request("turn/start", {
-        threadId, model: requirements.economy.model, effort: "low", serviceTier: null,
+        threadId, model: model, effort: "low", serviceTier: null,
         outputSchema: RECALL_SCHEMA,
         input: [{ type: "text", text: `请概括以下文字稿片段，让用户快速回忆这场会。只输出JSON。\n\n${JSON.stringify({ transcriptExcerpts: source })}` }]
       });

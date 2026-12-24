@@ -1284,7 +1284,8 @@ class LocalDomiRepository {
       return;
     }
     fs.mkdirSync(path.dirname(this.databasePath), { recursive: true, mode: 0o700 });
-    ensureDocumentLibraryStructure(this.libraryDir);
+    if (!require("./local-mirror.cjs").enabled(this.libraryDir) || !fs.existsSync(this.databasePath))
+      ensureDocumentLibraryStructure(this.libraryDir);
     this.database = new DatabaseSync(this.databasePath);
     this.database.exec("PRAGMA journal_mode = WAL");
     this.database.exec("PRAGMA synchronous = NORMAL");

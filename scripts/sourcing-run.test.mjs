@@ -8,6 +8,16 @@ const lease = {
   settings: { enabled: true, localHour: 9, timeZone: "Asia/Shanghai", autoIntake: false },
   run: { status: "running" }
 };
+test("manual and daily discovery carry the same team, language and sector exception policy", async () => {
+  for (const force of [true, false]) {
+    const request = force ? lease : { ...lease, contextPath: "/synthetic/context.json" };
+    let prompt;
+    await executeSourcingRun({ begin: async args => { assert.equal(args.force, force); return request; },
+      execute: async claimed => { prompt = sourcingRequestText(claimed); return { ok: true }; },
+      finish: async () => request, onSnapshot() {} }, force);
+    for (const field of ["china_team", "chinese_speaking", "sector_exception", "unverified", "sourceUrl"]) assert.ok(prompt.includes(field));
+  }
+});
 test("busy and not-due claims never invoke the model or finish another owner's lease", async () => {
   const calls = [];
   await executeSourcingRun({ begin: async request => { calls.push(request); return { ...lease, started: false }; },

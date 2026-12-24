@@ -27,10 +27,16 @@ function plaudRecordReady(record) {
   return readablePlaudTranscript(record?.transcriptPath);
 }
 
+function plaudRecordingUnavailable(record) {
+  return record?.errorCode === "PLAUD_RECORDING_NOT_FOUND"
+    || (record?.errorCode === "PLAUD_TRANSCRIPT_READ_FAILED" && /Get file detail failed: HTTP 200; API status -1800311$/.test(record.error || ""));
+}
+
 function plaudRecoveryCandidate(record) {
   const stage = String(record?.stage || record?.queueStage || "");
   if (!record?.fileId || String(record.fileId).startsWith("local:") || plaudRecordReady(record)
     || plaudStageProtected(record) || !PLAUD_RECOVERY_STAGES.has(stage)) return false;
+  if (plaudRecordingUnavailable(record)) return false;
   if (["PLAUD_GENERATION_REJECTED", "PLAUD_GENERATION_NOT_SUBMITTED", "PLAUD_TRANSCRIPT_INVALID",
     "PLAUD_AUTH_REQUIRED", "PLAUD_ACCESS_DENIED"].includes(record.errorCode)) return false;
   if (record.generationAttemptId && !record.generationAcceptedAt
@@ -111,4 +117,4 @@ function summarizePlaudSync(items, { listRefreshFailed = false, operationFailed 
 }
 
 module.exports = { PLAUD_RECOVERY_STAGES, PLAUD_TRANSCRIPT_STAGES, readablePlaudTranscript,
-  plaudRecordReady, plaudStageProtected, plaudRecoveryCandidate, normalizePlaudSyncItem, mergePlaudSyncItems, summarizePlaudSync };
+  plaudRecordReady, plaudStageProtected, plaudRecordingUnavailable, plaudRecoveryCandidate, normalizePlaudSyncItem, mergePlaudSyncItems, summarizePlaudSync };

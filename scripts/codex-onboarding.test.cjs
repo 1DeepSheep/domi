@@ -5,7 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { workflowCapabilities, verifyWorkspace, verifyCodexWorkflow } = require("../electron/codex-onboarding.cjs");
 const requirements = require("../shared/model-requirements.json");
-const models = Object.values(requirements).map(item => ({ id: item.model, supportedReasoningEfforts: [{ id: item.effort }] }));
+const models = [{ id: "gpt-8-terra", supportedReasoningEfforts: [{ id: "medium" }] },
+  { id: "gpt-8-astra", supportedReasoningEfforts: [{ id: "max" }] }];
 
 test("onboarding checks the same model and reasoning requirements as real work without downgrade", () => {
   assert.equal(workflowCapabilities(models).ok, true);
@@ -39,7 +40,7 @@ function fixture(t, { events = "success", deferThread = false } = {}) {
         calls.push({ method, params });
         if (method === "thread/start") {
           if (deferThread) return new Promise(resolve => { resolveThread = resolve; });
-          return { thread: { id: "test-thread" }, model: events === "wrong-model" ? "other" : requirements.premium.model, reasoningEffort: events === "wrong-effort" ? "low" : requirements.premium.effort };
+          return { thread: { id: "test-thread" }, model: events === "wrong-model" ? "other" : models[1].id, reasoningEffort: events === "wrong-effort" ? "low" : requirements.premium.effort };
         }
         const marker = params.input[0].text.match(/DOMI_CHECK_[a-f0-9]+/)[0];
         const notify = (method, extra) => options.onNotification(method, { threadId: "test-thread", turnId: "test-turn", ...extra });
@@ -62,7 +63,7 @@ test("verification uses app-server, exact prepared runtime, premium policy and e
   assert.equal(f.options().runtimeProvider(), f.runtime);
   assert.equal(f.calls[0].params.ephemeral, true);
   assert.equal(f.calls[0].params.sandbox, "read-only");
-  assert.equal(f.calls[1].params.model, requirements.premium.model);
+  assert.equal(f.calls[1].params.model, models[1].id);
   assert.equal(f.calls[1].params.effort, requirements.premium.effort);
   assert.deepEqual(f.stages, ["workspace", "model-tool"]);
   assert.equal(f.closed(), 1);

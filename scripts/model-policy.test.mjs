@@ -3,8 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
-  DOMI_ECONOMY_MODEL_ID,
-  DOMI_PREMIUM_MODEL_ID,
   domiModelPolicyClass,
   isDomiPremiumNaturalLanguageTask,
   resolveDomiModelPolicy
@@ -16,6 +14,8 @@ import {
   workflows,
 } from "../src/workflows.ts";
 
+const DOMI_ECONOMY_MODEL_ID = "gpt-6.1-terra";
+const DOMI_PREMIUM_MODEL_ID = "gpt-6.2-astra";
 const models = [
   {
     id: DOMI_ECONOMY_MODEL_ID,
@@ -79,7 +79,7 @@ test("radar and Todo use Terra medium at standard speed", () => {
   }
 });
 
-test("externally deliverable workflows use Sol max and preserve the user speed tier", () => {
+test("externally deliverable workflows use Astra max and preserve the user speed tier", () => {
   const workflows = [
     "domi-router",
     "meeting-note",
@@ -133,7 +133,7 @@ test("ordinary and unclassified workflows inherit every user selection", () => {
   });
 });
 
-test("A-E free-form Chinese domi requests use the premium Sol max policy", () => {
+test("A-E free-form Chinese domi requests use the premium Astra max policy", () => {
   const requests = [
     "同步这条 PLAUD 管理层访谈，生成纪要、评级并入库",
     "把这份普通客户访谈整理成纪要",
@@ -295,18 +295,18 @@ test("project-library phrasing and substantive revisions remain premium", () => 
 test("a missing model/list fails closed instead of silently falling back", () => {
   assert.throws(
     () => resolve("investment-radar", { models: [] }),
-    /model\/list.*不会静默/
+    /model\/list/
   );
   assert.throws(
     () => resolve("ic-memo", { models: undefined }),
-    /model\/list.*不会静默/
+    /model\/list/
   );
 });
 
 test("missing models and reasoning capabilities fail closed", () => {
   assert.throws(
     () => resolve("investment-radar", { models: models.slice(1) }),
-    new RegExp(`${DOMI_ECONOMY_MODEL_ID}.*不会静默降级`)
+    /行业动态与待办/
   );
   assert.throws(
     () => resolve("ic-memo", {
@@ -316,15 +316,31 @@ test("missing models and reasoning capabilities fail closed", () => {
         serviceTiers: [{ id: "priority" }]
       }]
     }),
-    /不支持策略要求的 max.*不会静默降级/
+    /推理 max/
   );
 });
 
 test("premium work never silently changes an unsupported user speed tier", () => {
   assert.throws(
     () => resolve("meeting-note", { userServiceTier: "unsupported-fast" }),
-    /不支持用户选择的 unsupported-fast.*不会静默改档/
+    /unsupported-fast/
   );
+});
+
+test("catalog rollover selects current and future releases numerically and respects an explicit supported choice", () => {
+  const old = models[1];
+  const newer = { ...old, id: "gpt-6.10-astra" };
+  const hidden = { ...old, id: "gpt-9-astra", hidden: true };
+  const next = [models[0], newer, hidden, old];
+  assert.equal(resolve("meeting-note", { models: next, userModel: "gpt-5.6-sol" }).model, newer.id);
+  assert.equal(resolve("meeting-note", { models: next, userModel: old.id }).model, old.id);
+  assert.equal(resolve("meeting-note", { models: [{ ...old, id: "future-name", isDefault: true }] }).model, "future-name");
+  assert.equal(resolve("task", { models: [models[0], { ...models[0], id: "gpt-9-terra" }] }).model, "gpt-9-terra");
+});
+test("restored chats follow a compatible successor when a selected model is retired", async () => {
+  const { replacementModel } = await import("../shared/workflow-models.mjs");
+  assert.equal(replacementModel(models, "gpt-6-astra", "max", "priority").id, DOMI_PREMIUM_MODEL_ID);
+  assert.equal(replacementModel(models, "unlisted", "ultra", "missing"), undefined);
 });
 
 test("every renderer entry point uses the centralized policy before starting or persisting a run", () => {

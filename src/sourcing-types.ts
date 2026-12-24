@@ -110,6 +110,7 @@ export interface SourcingCandidate {
   confidence: "high" | "medium" | "low";
   sources: Array<{ url: string; title: string; type: string }>;
   discoveryPath: string[];
+  discoveryFit?: { basis: "china_team" | "chinese_speaking" | "sector_exception" | "unverified"; reason: string; sourceUrl?: string };
   relatedEntities: Array<{ type: "project" | "person"; id: string; name: string; relation: string }>;
   contactPaths?: SourcingContextResult<SourcingContactPath>;
   researchLinks?: SourcingContextResult<SourcingResearchLink>;

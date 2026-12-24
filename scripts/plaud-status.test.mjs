@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canGeneratePlaudNotes, hasImmediatelyRecoverablePlaudItems, hasRecoverablePlaudItems, plaudAccessForRequest, plaudCompletionFileId, plaudItemPresentation, plaudConnectionSummary, mergePlaudSnapshot, plaudQueueSummary, plaudReadFailureSnapshot, plaudReadRetryDelay, plaudSafeError, plaudSnapshotForScope, plaudSyncFeedback } from "../src/plaud-status.ts";
+import { canGeneratePlaudNotes, deferPlaudEmptyRetry, nextPlaudEmptyRetry, hasImmediatelyRecoverablePlaudItems, hasRecoverablePlaudItems, plaudAccessForRequest, plaudCompletionFileId, plaudItemPresentation, plaudConnectionSummary, mergePlaudSnapshot, plaudQueueSummary, plaudReadFailureSnapshot, plaudReadRetryDelay, plaudSafeError, plaudSnapshotForScope, plaudSyncFeedback } from "../src/plaud-status.ts";
 import { restorePlaudOnStartup } from "../src/plaud-startup.ts";
 import { planPlaudSyncContinuation } from "../src/plaud-sync-intent.ts";
 
@@ -448,4 +448,30 @@ test("unverified-scope failures retain only the numeric vendor status for diagno
   assert.equal(plaudSnapshotForScope(failure, false).apiStatus, -3901);
   assert.equal(plaudSnapshotForScope({ ...failure, apiStatus: 'private response' }, false).apiStatus, undefined);
   assert.equal(plaudReadRetryDelay(failure, 0), null);
+});
+
+test("empty remote transcript placeholders back off independently of usable recordings", () => {
+  const empty = item({ hasTranscript: true, queueStage: "uploaded", resumeEligible: true,
+    retryable: true, syncOutcome: "retryable", errorCode: "PLAUD_TRANSCRIPT_EMPTY" });
+  const result = { snapshot: { ok: true, items: [empty] }, retryableCount: 1,
+    results: [{ fileId: empty.fileId, stage: "uploaded", outcome: "retryable", errorCode: empty.errorCode }] };
+  assert.equal(canGeneratePlaudNotes(empty), false);
+  assert.equal(canGeneratePlaudNotes({ ...empty, transcriptPath: "/synthetic/verified.md" }), true);
+  assert.equal(plaudItemPresentation(empty).label, "文字稿暂无内容");
+  assert.match(plaudSyncFeedback(result).text, /1 份文字稿暂无内容/);
+  assert.doesNotMatch(plaudSyncFeedback(result).text, /等待连接恢复/);
+  const first = nextPlaudEmptyRetry(result, null, 0);
+  assert.equal(first.delay, 90_000);
+  assert.equal(deferPlaudEmptyRetry(first, result.snapshot, 89_999), true);
+  assert.equal(deferPlaudEmptyRetry(first, result.snapshot, 90_000), false);
+  for (const changed of [{ fileId: "new-recording" }, { editedAt: 2 }, { processing: true }]) {
+    assert.equal(deferPlaudEmptyRetry(first, { items: [{ ...empty, ...changed }] }, 0), false);
+  }
+  let retry = first;
+  for (const delay of [180_000, 360_000, 720_000, 900_000, 900_000]) {
+    retry = nextPlaudEmptyRetry(result, retry, retry.retryAt);
+    assert.equal(retry.delay, delay);
+  }
+  assert.equal(nextPlaudEmptyRetry({ ...result, recoveredCount: 1 }, retry, 0), null);
+  assert.equal(nextPlaudEmptyRetry({ ...result, failedCount: 1 }, retry, 0), null);
 });

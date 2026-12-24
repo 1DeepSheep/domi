@@ -621,8 +621,8 @@ assert.match(
 );
 assert.match(
   main,
-  /async function importLocalFileData[\s\S]*?const createdTargets = \[\][\s\S]*?for \(const \[index, sourceFile\] of sourceFiles\.entries\(\)\)[\s\S]*?createdTargets\.push\(targetPath\)[\s\S]*?Promise\.allSettled\(createdTargets\.map/,
-  "Clipboard and drag attachment batches must roll back every target when any file fails."
+  /async function importLocalFileData[\s\S]*?const createdTargets = \[\][\s\S]*?for \(const \[index, sourceFile\] of sourceFiles\.entries\(\)\)[\s\S]*?onCreated: target => createdTargets\.push\(target\)[\s\S]*?Promise\.allSettled\(createdTargets\.map/,
+  "Clipboard and drag attachment batches must roll back only newly published targets when any file fails."
 );
 assert.match(
   preload,

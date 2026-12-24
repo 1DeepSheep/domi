@@ -14,15 +14,18 @@ function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
-function localTaskReceipt(document, content, ledger) {
+function localTaskReceipt(document, content, ledger, localReceipt) {
   const documentSha256 = sha256(content);
   const ledgerSha256 = sha256(stableJson(ledger));
   let syncReceipt;
   try {
-    const receiptPath = path.join(path.dirname(document), ".domi-todo-last-run.json");
-    const stat = fs.lstatSync(receiptPath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) throw new Error("invalid receipt");
-    const receipt = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
+    if (localReceipt === undefined) {
+      const receiptPath = path.join(path.dirname(document), ".domi-todo-last-run.json");
+      const stat = fs.lstatSync(receiptPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) throw new Error("invalid receipt");
+      localReceipt = fs.readFileSync(receiptPath, "utf8");
+    }
+    const receipt = JSON.parse(localReceipt || "{}");
     const actualIds = ledger.tasks.map((task) => task.id).sort();
     if ((receipt.schema === "domi.todo-result.v1" || receipt.contractVersion === "DOMI_TODO_RESULT_V1")
       && receipt.verified === true && typeof receipt.runId === "string" && receipt.runId

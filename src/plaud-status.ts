@@ -134,6 +134,7 @@ function hasPlaudPermanentError(item: DomiPlaudItem) {
 
 export function canGeneratePlaudNotes(item: DomiPlaudItem) {
   if (hasPlaudArtifactError(item)) return false;
+  if (!item.transcriptPath && item.errorCode === "PLAUD_TRANSCRIPT_EMPTY") return false;
   if (!item.transcriptPath && ((item.syncOutcome === "failed" && item.errorCode !== "PLAUD_GENERATION_NOT_SUBMITTED") || hasPlaudPermanentError(item))) return false;
   if (["managed", "notes_non_project", "discussion_complete"].includes(item.queueStage)) return false;
   return Boolean(item.hasTranscript || item.hasSummary || item.transcriptPath
@@ -154,6 +155,10 @@ export function plaudItemPresentation(item: DomiPlaudItem): PlaudItemPresentatio
   if ((item.syncOutcome === "failed" && item.errorCode !== "PLAUD_GENERATION_NOT_SUBMITTED") || hasPlaudPermanentError(item)) {
     return { label: "需要处理", tone: "attention", detail: plaudSafeError(item.error || item.errorCode, "这条录音暂时无法处理，请检查 PLAUD 中的录音状态。") };
   }
+  if (item.errorCode === "PLAUD_TRANSCRIPT_EMPTY") return {
+    label: "文字稿暂无内容", tone: "waiting",
+    detail: item.resumeEligible ? "PLAUD 返回的文字稿为空，domi 会稍后再查。" : "PLAUD 返回的文字稿为空。"
+  };
   // PLAUD can leave wait_pull set after a transcript is available. Existing
   // remote content wins over that flag and an older local generation stage,
   // but only an explicit local recovery candidate promises automatic download.
@@ -218,6 +223,34 @@ export function hasImmediatelyRecoverablePlaudItems(snapshot: DomiPlaudSnapshot 
     item.hasTranscript && Boolean(item.queueStage) && item.resumeEligible === true) });
 }
 
+export type PlaudEmptyRetry = { rows: Map<string, string>; delay: number; retryAt: number };
+
+function remoteTranscriptVersion(item: DomiPlaudItem) {
+  return JSON.stringify([item.editedAt, item.hasTranscript, item.hasSummary, item.processing, item.queueStage]);
+}
+
+export function nextPlaudEmptyRetry(result: DomiPlaudSyncResult, previous: PlaudEmptyRetry | null, now: number): PlaudEmptyRetry | null {
+  const rows = result.results;
+  if (!rows?.length || result.failedCount || result.generatedCount || result.recoveredCount || result.listRefreshFailed
+    || !result.snapshot?.ok || result.snapshot.stale || result.snapshot.paused
+    || rows.some(row => row.errorCode !== "PLAUD_TRANSCRIPT_EMPTY" || row.outcome !== "retryable")) return null;
+  const visible = new Map(result.snapshot.items?.map(item => [item.fileId, item]));
+  const versions = new Map<string, string>();
+  for (const row of rows) {
+    const item = visible.get(row.fileId);
+    versions.set(row.fileId, item ? remoteTranscriptVersion(item) : "");
+  }
+  const unchanged = previous && previous.rows.size === versions.size && [...versions].every(([id, version]) => previous.rows.get(id) === version);
+  const delay = unchanged ? Math.min(previous.delay * 2, 15 * 60_000) : 90_000;
+  return { rows: versions, delay, retryAt: now + delay };
+}
+
+export function deferPlaudEmptyRetry(retry: PlaudEmptyRetry | null, snapshot: DomiPlaudSnapshot | null, now: number) {
+  if (!retry || retry.retryAt <= now) return false;
+  return !(snapshot?.items || []).some(item => item.resumeEligible && !item.transcriptPath
+    && retry.rows.get(item.fileId) !== remoteTranscriptVersion(item));
+}
+
 export function plaudQueueSummary(snapshot: DomiPlaudSnapshot) {
   if (!snapshot.items?.length && snapshot.pendingCount) return `${snapshot.pendingCount} 个待确认`;
   const counts = new Map<string, number>();
@@ -253,11 +286,12 @@ export function plaudSyncFeedback(result: DomiPlaudSyncResult): PlaudFeedback {
   const completed = generated + recovered;
   const pending = Math.max(waiting + retryable, count(result.resumePendingCount));
   const unsubmitted = (result.results || []).filter(item => item.errorCode === "PLAUD_GENERATION_NOT_SUBMITTED");
-  const uncertainUploads = (result.results || []).filter(item => item.stage === "uploaded" && item.outcome !== "ready" && item.errorCode !== "PLAUD_GENERATION_NOT_SUBMITTED");
+  const empty = (result.results || []).filter(item => item.errorCode === "PLAUD_TRANSCRIPT_EMPTY" && item.outcome === "retryable");
+  const uncertainUploads = (result.results || []).filter(item => item.errorCode !== "PLAUD_TRANSCRIPT_EMPTY" && item.stage === "uploaded" && item.outcome !== "ready" && item.errorCode !== "PLAUD_GENERATION_NOT_SUBMITTED");
   const unsubmittedWaiting = unsubmitted.filter(item => item.outcome === "waiting").length;
   const unsubmittedRetryable = unsubmitted.filter(item => item.outcome === "retryable").length;
   const uploadedWaiting = unsubmittedWaiting + uncertainUploads.filter(item => item.outcome === "waiting").length;
-  const uploadedRetryable = unsubmittedRetryable + uncertainUploads.filter(item => item.outcome === "retryable").length;
+  const uploadedRetryable = empty.length + unsubmittedRetryable + uncertainUploads.filter(item => item.outcome === "retryable").length;
   // Legacy runtimes can report ok:true with failedCount>0. Never color such a
   // result green or announce completion merely because the command exited zero.
   const tone: PlaudFeedbackTone = failed || result.listRefreshFailed ? completed ? "partial" : "failed"
@@ -269,6 +303,7 @@ export function plaudSyncFeedback(result: DomiPlaudSyncResult): PlaudFeedback {
     waiting > uploadedWaiting ? `${waiting - uploadedWaiting} 份等待远端生成或确认` : "",
     retryable > uploadedRetryable ? `${retryable - uploadedRetryable} 份等待自动恢复` : "",
     pending > waiting + retryable ? `${pending - waiting - retryable} 份待继续处理` : "",
+    empty.length ? `PLAUD 返回的 ${empty.length} 份文字稿暂无内容` : "",
     uncertainUploads.length ? `${uncertainUploads.length} 份等待连接恢复或提交确认` : "",
     unsubmitted.length ? `${unsubmitted.length} 份尚未提交生成` : "",
     failed ? `${failed} 份需要处理` : ""

@@ -56,7 +56,7 @@ window.workbench = { ...fallback,
     localStorage.setItem("intake-fixture-state", JSON.stringify(next)); return { ok: true, updatedAt: Date.now() }; },
   saveState: async state => { localStorage.setItem("intake-fixture-state", JSON.stringify(state)); return { ok: true, updatedAt: Date.now() }; },
   checkCodex: async () => ({ ok: true, connectionOk: true, path: "/synthetic/codex", workspacePath: "/synthetic",
-    pluginSetup: { ok: true, status: "ready", version: "7.0.14" }, models: config.models || [{ id: "gpt-5.6-sol", name: "Synthetic model", supportedReasoningEfforts: [{ id: "max" }], serviceTiers: [{ id: "priority" }] }] }),
+    pluginSetup: { ok: true, status: "ready", version: "7.0.14" }, models: config.models || [{ id: "gpt-6.2-astra", name: "Synthetic model", supportedReasoningEfforts: [{ id: "max" }], serviceTiers: [{ id: "priority" }] }] }),
   listPlaud: async () => ({ ok: true, syncedAt: Date.now(), items: [item], pendingCount: 0, queueCount: 1, hasMore: false, remoteStatus: "connected" }),
   resumePlaudTranscripts: async () => ({ ok: true, status: "complete", resumePendingCount: 0 }),
   preparePlaudContext: request => invoke("prepare", request, state.prepared),
@@ -213,6 +213,7 @@ try {
     await wait("run", 1);
     assert.equal((await calls("save")).length, 0, "Existing provided context is never asked or written again");
     assert.equal((await calls("summarize")).length, 0);
+    assert.equal((await calls("run"))[0].payload.model, "gpt-6.2-astra");
     assert.match((await calls("run"))[0].payload.prompt, /已确认的参会者/);
   });
 

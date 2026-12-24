@@ -92,6 +92,24 @@ try {
   await page.getByRole("heading", { name: "水下项目", exact: true }).waitFor();
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.locator(".uw-candidate").count(), 5);
+  await page.evaluate(() => {
+    const state = window.__underwaterTest;
+    const sourceUrl = "https://example.org/customer-case";
+    const fits = [undefined, "sector_exception", "china_team", "chinese_speaking"];
+    state.setSnapshot({ ...state.snapshot, candidates: fits.map((basis, index) => ({
+      ...state.snapshot.candidates[0], id: String(index), name: "Fixture " + index, stage: "new",
+      discoveredAt: 100 - index, discoveryFit: basis ? { basis, reason: "合成来源说明", sourceUrl } : undefined
+    })) });
+  });
+  const names = page.locator(".uw-candidate-identity h2");
+  await names.filter({ hasText: "Fixture 2" }).waitFor();
+  assert.deepEqual((await names.allTextContents()).map(text => text.match(/Fixture \d/)[0]), ["Fixture 2", "Fixture 3", "Fixture 1", "Fixture 0"]);
+  await page.getByRole("button", { name: "查看 Fixture 1 详情", exact: true }).click();
+  await page.getByText("合成来源说明", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "查看推荐依据" }).click();
+  assert.equal(await page.evaluate(() => window.__underwaterTest.calls.at(-1).value), "https://example.org/customer-case");
+  await page.reload();
+  await page.getByRole("heading", { name: "水下项目", exact: true }).waitFor();
   assert.equal(await page.locator(".uw-summary-grid").count(), 0, "Counts are shown once in filters");
   assert.ok((await page.locator(".uw-candidate").first().boundingBox()).y < 330, "First result is visible without a large summary dashboard");
   if (screenshots) await page.screenshot({ path: path.join(screenshots, "underwater-panel.png") });

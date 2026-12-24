@@ -5,7 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { stableDescendantRealPath } = require("../electron/workspace-boundary.cjs");
-const { writeNamedAttachment, removeEmptyAttachmentImportDirectory } = require("../electron/attachment-storage.cjs");
+const { lockAttachmentBatch, writeNamedAttachment, removeEmptyAttachmentImportDirectory } = require("../electron/attachment-storage.cjs");
 
 // Exercise the actual IPC handlers' implementation, without starting Electron
 // or touching a user's files, settings, clipboard, database or model session.
@@ -19,7 +19,7 @@ function fixture(t) {
   const source = fs.readFileSync(path.join(__dirname, "../electron/main.cjs"), "utf8");
   const context = vm.createContext({
     fs, path, Buffer, ArrayBuffer, setTimeout, stableDescendantRealPath,
-    writeNamedAttachment, removeEmptyAttachmentImportDirectory,
+    lockAttachmentBatch, writeNamedAttachment, removeEmptyAttachmentImportDirectory,
     demoWorkspace: staging, projectsDir: path.join(staging, "projects"),
     ensureDemoWorkspace() {}, appendRuntimeLog() {},
     getAppSettings: () => ({ load: () => ({ settings: { storageBackend: "local" } }) }),
@@ -206,4 +206,34 @@ test("a file remains unpublished while writing and concurrent publication cannot
   assert.equal(fs.readFileSync(concurrent, "utf8"), "concurrent");
   assert.equal(fs.readFileSync(later, "utf8"), "partial-complete");
   assert.deepEqual(fs.readdirSync(directory).sort(), ["BP (2).pdf", "BP.pdf"]);
+});
+
+test("project copy, paste and finalization reuse identical bytes across names and batches", async t => {
+  const f = fixture(t);
+  const data = Buffer.from("original deck bytes");
+  const name = "Example.pdf";
+  const dir = path.join(f.entity, "原始材料");
+  fs.mkdirSync(dir);
+  const original = path.join(dir, name);
+  fs.writeFileSync(original, data); // Already archived by the minutes workflow.
+  const staged = await f.api.importLocalFileData(f.staging, [{ name, data }]);
+  const final = await f.api.importLocalFiles(f.entity, [staged.files[0].path], f.entityRequest, staged.files);
+  assert.equal(final.files[0].path, original);
+  assert.equal(fs.existsSync(staged.files[0].path), false);
+  const renamed = await Promise.all(["rename.pdf", "Example (2).pdf"].map(name =>
+    f.api.importLocalFileData(f.entity, [{ name, data }], f.entityRequest)));
+  assert.ok(renamed.every(result => result.files[0].path === original));
+  const failed = await f.api.importLocalFileData(f.entity, [{ name, data }, { name: "empty", data: Buffer.alloc(0) }], f.entityRequest);
+  assert.equal(failed.ok, false);
+  assert.deepEqual(fs.readdirSync(dir), [name]);
+  assert.deepEqual(fs.readFileSync(original), data);
+});
+
+test("concurrent first imports under different names share a single committed file", async t => {
+  const f = fixture(t);
+  const copies = await Promise.all(["a.pdf", "b.pdf", "c.pdf"].map(name =>
+    f.api.importLocalFileData(f.entity, [{ name, data: Buffer.from("same") }], f.entityRequest)));
+  assert.ok(copies.every(copy => copy.ok));
+  assert.equal(new Set(copies.map(copy => copy.files[0].path)).size, 1);
+  assert.equal(fs.readdirSync(path.join(f.entity, "原始材料")).length, 1);
 });

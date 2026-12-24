@@ -985,6 +985,7 @@ async function verifyLongPluginOperationLeases() {
     const context = {
       crypto: require("node:crypto"), DomiPluginActivationGate, domiPluginActivationGate: null,
       domiIntegration: integration, getDomiIntegration: () => integration,
+      plaudBackgroundRead: operation => operation(),
       updateRestartPreparing: false, applicationQuitFlushStarted: false,
       activeRuns: new Map(), startingCodexRunIds: new Set(),
       codexClientIdleForSkillReload: () => true, resetCodexClient() {},

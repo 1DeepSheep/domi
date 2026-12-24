@@ -36,6 +36,9 @@ export function sourcingRequestText(lease: SourcingBeginResult) {
     && (!source.focusIds?.length || source.focusIds.some(id => enabledFocusIds.has(id)) || specifiedUrls.has(source.url)));
   const input = [
     "mode=underwater_discover",
+    "在启用的关注范围内优先搜索中国背景公司和核心团队，包括海外创业团队。追踪创始人或产品作者，优先核验有本人中文访谈、演示或明确语言说明的中文沟通线索。不得按姓名、相貌或翻译报道推断身份与语言。",
+    "其他团队仅在项目或产品对该赛道有重大影响时作为例外：用采用方、下游项目或独立测评的原始来源说明具体影响。一般境外线索记入来源检查结果即可。推荐优先级不改变用户指定来源、关系范围、暂停和排除条件。",
+    "新建档案前先核验 discoveryFit，merge 新候选须带 {basis,reason,sourceUrl}：中国背景团队 china_team、本人可用中文交流 chinese_speaking、赛道重要项目 sector_exception。reason 写事实，sourceUrl 也列入 sources。待核线索用 unverified + reason、stage=watching，暂缓新建档案。详细口径按 underwater-discovery.md。",
     `runId=${lease.runId}`,
     `leaseToken=${lease.leaseToken}`,
     `ledgerPath=${lease.ledgerPath}`,
